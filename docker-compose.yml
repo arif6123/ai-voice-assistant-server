@@ -1,0 +1,13 @@
+services:
+  ai-voice-assistant-server:
+    container_name: ai-voice-assistant-server
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    networks:
+      - velotexa-site_velotexa_internal
+
+networks:
+  velotexa-site_velotexa_internal:
+    external: true
