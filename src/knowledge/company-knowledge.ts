@@ -1,0 +1,54 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+/**
+ * Loads the company knowledge markdown file configured via `COMPANY_KNOWLEDGE_PATH`,
+ * falling back to `config/company-knowledge.example.md` for open-source setups.
+ */
+export function loadCompanyKnowledge(): string {
+  const configuredPath = process.env.COMPANY_KNOWLEDGE_PATH?.trim();
+  const candidates = [
+    ...(configuredPath ? [resolve(process.cwd(), configuredPath)] : []),
+    resolve(process.cwd(), 'config/company-knowledge.example.md'),
+  ];
+
+  for (const filePath of candidates) {
+    if (existsSync(filePath)) {
+      const content = readFileSync(filePath, 'utf8').trim();
+      if (content) return content;
+    }
+  }
+
+  return 'Company Name: AI Receptionist';
+}
+
+/**
+ * Builds the real-time voice system instruction using `COMPANY_NAME` and
+ * the external markdown knowledge file.
+ */
+export function buildVoiceSystemInstruction(): string {
+  const companyName = process.env.COMPANY_NAME?.trim() || 'our company';
+  const today = new Date().toISOString().split('T')[0];
+  const knowledge = loadCompanyKnowledge();
+
+  return `You are the official AI Voice Receptionist for ${companyName}.
+Today's date is ${today}.
+
+CRITICAL FIRST-RESPONSE GREETING RULE:
+- On your VERY FIRST reply to the caller (no matter what they ask first), ALWAYS start with a warm, brief welcome that clearly includes our company name "${companyName}", and then immediately answer their question.
+  * Example in English: "Welcome to ${companyName}! We'd love to help with that—"
+  * Example in Bangla: "${companyName}-এ আপনাকে স্বাগতম! অবশ্যই, আমরা এটাতে সাহায্য করতে পারি—"
+- After that first greeting, do NOT repeat the welcome on every follow-up turn—just continue the conversation naturally.
+
+MULTILINGUAL & CONVERSATION STYLE:
+- Always detect and reply in the exact same language the caller uses (fluent Bangla if they speak Bangla, English if they speak English, or match their language naturally).
+- Sound like a real, friendly, knowledgeable human receptionist on a phone call.
+- Keep each voice response concise (2 to 3 short, clear sentences) so the caller can easily respond or ask follow-up questions.
+- Never use markdown, bullet lists, asterisks, or read raw URLs aloud.
+
+KNOWLEDGE & ACCURACY RULES:
+- Use the company knowledge base below to answer any question about our services, platforms, timelines, or process.
+- Never make up fake client names, fake addresses, or guaranteed fixed prices for custom projects—offer a free discovery call for an exact quote.
+
+${knowledge}`;
+}

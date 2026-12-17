@@ -9,6 +9,10 @@ dist/
 .env.*
 !.env.example
 
+# Private company knowledge files (only *.example.md is tracked)
+config/*.knowledge.md
+config/company-knowledge.md
+
 # Logs & OS files
 *.log
 .DS_Store
