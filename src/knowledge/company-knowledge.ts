@@ -1,11 +1,18 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+let cachedKnowledge: string | null = null;
+
 /**
  * Loads the company knowledge markdown file configured via `COMPANY_KNOWLEDGE_PATH`,
- * falling back to `config/company-knowledge.example.md` for open-source setups.
+ * falling back to `config/company-knowledge.example.md`. Cached in memory after first read
+ * so incoming WebSocket connections never block the Node.js event loop on disk I/O.
  */
-export function loadCompanyKnowledge(): string {
+export function loadCompanyKnowledge(forceReload = false): string {
+  if (cachedKnowledge !== null && !forceReload) {
+    return cachedKnowledge;
+  }
+
   const configuredPath = process.env.COMPANY_KNOWLEDGE_PATH?.trim();
   const candidates = [
     ...(configuredPath ? [resolve(process.cwd(), configuredPath)] : []),
@@ -15,16 +22,20 @@ export function loadCompanyKnowledge(): string {
   for (const filePath of candidates) {
     if (existsSync(filePath)) {
       const content = readFileSync(filePath, 'utf8').trim();
-      if (content) return content;
+      if (content) {
+        cachedKnowledge = content;
+        return cachedKnowledge;
+      }
     }
   }
 
-  return 'Company Name: AI Receptionist';
+  cachedKnowledge = 'Company Name: AI Receptionist';
+  return cachedKnowledge;
 }
 
 /**
  * Builds the real-time voice system instruction using `COMPANY_NAME` and
- * the external markdown knowledge file.
+ * the cached external markdown knowledge file.
  */
 export function buildVoiceSystemInstruction(): string {
   const companyName = process.env.COMPANY_NAME?.trim() || 'our company';

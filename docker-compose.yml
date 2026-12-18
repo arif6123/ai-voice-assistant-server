@@ -3,11 +3,7 @@ services:
     container_name: ai-voice-assistant-server
     build: .
     restart: unless-stopped
+    ports:
+      - "${PORT:-4000}:4000"
     env_file:
       - .env
-    networks:
-      - velotexa-site_velotexa_internal
-
-networks:
-  velotexa-site_velotexa_internal:
-    external: true

@@ -1,0 +1,11 @@
+# Production VPS override for Caddy reverse proxy (keeps port 4000 private on Docker network)
+# Run: docker compose -f docker-compose.yml -f docker-compose.vps.yml up -d --build
+services:
+  ai-voice-assistant-server:
+    ports: !reset []
+    networks:
+      - velotexa-site_velotexa_internal
+
+networks:
+  velotexa-site_velotexa_internal:
+    external: true

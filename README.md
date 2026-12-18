@@ -1,126 +1,74 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# AI Voice Assistant Server (NestJS + Gemini Live)
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Real-time **Speech-to-Speech AI Voice Receptionist** backend built with **NestJS**, **TypeScript**, raw **WebSockets (`ws`)**, and the **Google Gemini Live API (`@google/genai`)**.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+Frontend companion repository: [ai-voice-assistant-client](https://github.com/arif6123/ai-voice-assistant-client)
 
-## Description
+## Features
+- **Real-time Bidirectional PCM Audio:** Streams `16 kHz` Int16 PCM mono audio in and `24 kHz` Int16 PCM mono audio out over `/ws/voice`.
+- **Low-Latency Voice Tuning:** `thinkingBudget: 0`, tuned **VAD (Voice Activity Detection)** (`START_SENSITIVITY_LOW`, `END_SENSITIVITY_HIGH`, `silenceDurationMs: 400`), and `gemini-3.1-flash-live-preview` on `v1beta`.
+- **Barge-In & Live Transcripts:** Native mid-sentence interruption (`interrupted`) plus real-time input/output transcription.
+- **Billing & Lifecycle Guards:** Configurable `60s` idle auto-disconnect (`IDLE_TIMEOUT`), `10m` max call duration cap (`MAX_DURATION_REACHED`), and `OnModuleDestroy` graceful shutdown cleanup.
+- **Config-Driven Knowledge:** Load your own company profile from an external Markdown file (`config/*.knowledge.md` is git-ignored) with an included open-source template (`config/company-knowledge.example.md`).
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
+## Quick Start
 
 ```bash
-$ npm install
+npm install
+cp .env.example .env
+# Edit .env and add your GEMINI_API_KEY from https://aistudio.google.com/api-keys
+npm run start:dev
 ```
 
-## Compile and run the project
+Server starts on `http://localhost:4000` (WebSocket: `ws://localhost:4000/ws/voice`).
+
+## Environment Variables
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `4000` | HTTP & WebSocket server port |
+| `CLIENT_ORIGIN` | `http://localhost:3000` | Comma-separated allowed CORS origins |
+| `GEMINI_API_KEY` | *(required)* | Google AI Studio API key |
+| `GEMINI_LIVE_MODEL` | `gemini-3.1-flash-live-preview` | Gemini Live native audio model (`v1beta`) |
+| `GEMINI_VOICE_NAME` | `Aoede` | Prebuilt neural voice (`Aoede`, `Zephyr`, `Kore`, `Puck`, `Charon`, `Fenrir`, `Leda`, `Orus`) |
+| `COMPANY_NAME` | `our company` | Company name used in the first-turn greeting |
+| `COMPANY_KNOWLEDGE_PATH` | `config/company-knowledge.example.md` | Path to company knowledge Markdown file |
+| `VOICE_IDLE_TIMEOUT_MS` | `60000` | Idle auto-disconnect timeout in milliseconds |
+| `VOICE_MAX_DURATION_MS` | `600000` | Hard maximum call duration in milliseconds |
+
+## API Reference
+
+### HTTP
+- `GET /` — Root status check (`"Hello World!"`)
+- `GET /health` — JSON health status (`status`, `service`, `uptimeSeconds`, `timestamp`)
+
+### WebSocket (`WS /ws/voice`)
+- **Client → Server:**
+  - `{ "type": "audio", "data": "<base64 16 kHz Int16 PCM>" }`
+  - `{ "type": "text", "text": "..." }`
+  - `{ "type": "end" }`
+- **Server → Client:**
+  - `{ "type": "ready" }`
+  - `{ "type": "audio", "data": "<base64 24 kHz Int16 PCM>", "mimeType": "audio/pcm;rate=24000" }`
+  - `{ "type": "transcript", "role": "user" | "assistant", "text": "..." }`
+  - `{ "type": "interrupted" }`
+  - `{ "type": "turn_complete" }`
+  - `{ "type": "error", "code": "<VoiceErrorCode>", "message": "..." }`
+
+## Docker
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+docker compose up -d --build
 ```
 
-## Run tests
+## Scripts
 
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+npm run lint       # oxlint --type-aware
+npm test           # vitest unit tests
+npm run build      # nest build
+npm run start:prod # node dist/main.js
 ```
-
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Observability
-
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-This project is already instrumented. To connect it, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
-
-```bash
-$ npx @nestjs/observe link
-```
-
-It writes the app key and secret into `.env` and makes every `nest start` script (`start`, `start:dev`, `start:debug`) load it. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
-
-Or do it by hand: create an application and an API key at [observe.nestjs.com](https://observe.nestjs.com), and set the pair as `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment the app runs in.
-
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
 
 ## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+MIT

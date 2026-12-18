@@ -7,8 +7,8 @@
 ## Step 0 — Ship Current Local Work (Checkpoint)
 **Why first:** Local changes (frontend/backend refactor, Light/Dark mode, config-driven knowledge, and 3 cost protections) are not on GitHub, Vercel, or Hostinger VPS yet. Ship a clean baseline before adding new features.
 
-- [ ] **0.1 Backend GitHub push:** Commit and push `ai-voice-assistant-server` (verify `config/velotexa.knowledge.md` and `.env` are NOT tracked).
-- [ ] **0.2 Frontend GitHub push:** Commit and push `ai-voice-assistant-client` (verify `.env.local` is NOT tracked).
+- [x] **0.1 Backend GitHub push:** Commit and push `ai-voice-assistant-server` (verify `config/velotexa.knowledge.md` and `.env` are NOT tracked).
+- [x] **0.2 Frontend GitHub push:** Commit and push `ai-voice-assistant-client` (verify `.env.local` is NOT tracked).
 - [ ] **0.3 Redeploy Backend (Hostinger KVM 2 VPS):** Upload updated server + private `config/velotexa.knowledge.md` + updated `.env` to `/opt/ai-voice-assistant-server`, run `docker compose up -d --build`.
 - [ ] **0.4 Redeploy Frontend (Vercel):** Set `NEXT_PUBLIC_BRAND_NAME=Velotexa IT Solution` in Vercel production env and run `vercel --prod --yes`.
 - [ ] **0.5 Verify live:**
