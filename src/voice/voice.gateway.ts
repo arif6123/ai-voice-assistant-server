@@ -1,14 +1,17 @@
-import { Logger, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   OnGatewayConnection,
   OnGatewayDisconnect,
   WebSocketGateway,
 } from '@nestjs/websockets';
-import type { LiveServerMessage, Session } from '@google/genai';
 import WebSocket, { type RawData } from 'ws';
-import { GeminiLiveService } from './gemini-live.service.js';
-import { mapGeminiError } from './voice-error.mapper.js';
+import {
+  VOICE_PROVIDER,
+  type VoiceProvider,
+  type VoiceSession,
+} from './providers/voice-provider.interface.js';
+import { mapVoiceProviderError } from './voice-error.mapper.js';
 import type {
   ClientWsMessage,
   ServerWsMessage,
@@ -19,23 +22,28 @@ const MAX_CLIENT_TEXT_LENGTH = 2000;
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_DURATION_MS = 600_000;
 
+// Step 1: Helper function to convert incoming raw WebSocket data into a UTF-8 string
 function rawDataToString(raw: RawData): string {
+  // Step 1.1: Return immediately if already a string
   if (typeof raw === 'string') return raw;
+  // Step 1.2: Convert single Buffer to UTF-8 string
   if (Buffer.isBuffer(raw)) return raw.toString('utf8');
+  // Step 1.3: Concatenate array of Buffers and convert to UTF-8 string
   if (Array.isArray(raw)) return Buffer.concat(raw).toString('utf8');
+  // Step 1.4: Convert ArrayBuffer to Buffer, then to UTF-8 string
   return Buffer.from(raw).toString('utf8');
 }
 
 /**
  * Thin WebSocket transport layer (`/ws/voice`) bridging browser callers
- * to dedicated Gemini Live audio sessions managed by `GeminiLiveService`.
+ * to dedicated live voice AI sessions managed by the configured `VoiceProvider`.
  */
 @WebSocketGateway({ path: '/ws/voice' })
 export class VoiceGateway
   implements OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
 {
   private readonly logger = new Logger(VoiceGateway.name);
-  private readonly sessions = new Map<WebSocket, Session>();
+  private readonly sessions = new Map<WebSocket, VoiceSession>();
   private readonly idleTimers = new Map<WebSocket, NodeJS.Timeout>();
   private readonly maxDurationTimers = new Map<WebSocket, NodeJS.Timeout>();
   private readonly intentionalCloses = new WeakSet<WebSocket>();
@@ -46,88 +54,120 @@ export class VoiceGateway
   private readonly idleTimeoutMs: number;
   private readonly maxDurationMs: number;
 
+  // Step 2: Initialize VoiceGateway with the active VoiceProvider and load timeout settings
   constructor(
-    private readonly geminiLiveService: GeminiLiveService,
+    @Inject(VOICE_PROVIDER) private readonly voiceProvider: VoiceProvider,
     configService: ConfigService,
   ) {
+    // Step 2.1: Read custom timeout values from environment variables
     const parsedIdle = Number(configService.get('VOICE_IDLE_TIMEOUT_MS'));
     const parsedMax = Number(configService.get('VOICE_MAX_DURATION_MS'));
+
+    // Step 2.2: Set idle timeout (use default 60s if env value is missing or invalid)
     this.idleTimeoutMs =
       Number.isFinite(parsedIdle) && parsedIdle > 0
         ? parsedIdle
         : DEFAULT_IDLE_TIMEOUT_MS;
+
+    // Step 2.3: Set max call duration (use default 10m if env value is missing or invalid)
     this.maxDurationMs =
       Number.isFinite(parsedMax) && parsedMax > 0
         ? parsedMax
         : DEFAULT_MAX_DURATION_MS;
   }
 
+  // Step 3: Handle a new client connecting to `/ws/voice`
   async handleConnection(client: WebSocket) {
+    // Step 3.1: Log the new connection and active session count
     this.logger.log(
-      `Client connected to /ws/voice (active=${this.sessions.size + 1})`,
+      `Client connected to /ws/voice (provider=${this.voiceProvider.name}, active=${this.sessions.size + 1})`,
     );
 
+    // Step 3.2: Attach error listener on the client socket to clean up if it fails
     client.on('error', (err) => {
       this.logger.error(`Client WebSocket error: ${err.message}`);
       this.closeSession(client, true);
     });
 
-    if (!this.geminiLiveService.isConfigured()) {
+    // Step 3.3: Reject connection immediately if the active voice provider is not configured
+    if (!this.voiceProvider.isConfigured()) {
       this.sendErrorAndClose(
         client,
         'MISSING_API_KEY',
-        'Voice service is not configured: GEMINI_API_KEY is missing on the server.',
+        `Voice service is not configured: API key for provider "${this.voiceProvider.name}" is missing on the server.`,
       );
       return;
     }
 
-    let readySent = false;
-    const markReady = () => {
-      if (readySent) return;
-      readySent = true;
-      this.sendJson(client, { type: 'ready' });
-    };
-
     try {
-      const session = await this.geminiLiveService.connectSession({
-        onopen: () => {
+      // Step 3.4: Open a dedicated AI voice session with normalized provider callbacks
+      const session = await this.voiceProvider.connectSession({
+        // Step 3.4.1: Notify the client once the AI session is ready
+        onReady: () => {
+          this.sendJson(client, { type: 'ready' });
+        },
+        // Step 3.4.2: Stream AI audio chunks to client, pause idle timer, and log first-byte latency
+        onAudio: (data: string, mimeType: string) => {
+          this.clearIdleTimer(client);
+          const timing = this.turnTiming.get(client);
+          if (timing?.awaitingFirstAudio) {
+            this.logger.log(
+              `First AI audio byte latency: ${Date.now() - timing.lastUserInputAt}ms`,
+            );
+            timing.awaitingFirstAudio = false;
+          }
+          this.sendJson(client, { type: 'audio', data, mimeType });
+        },
+        // Step 3.4.3: Forward user and assistant transcripts to the client
+        onTranscript: (role: 'user' | 'assistant', text: string) => {
+          this.sendJson(client, { type: 'transcript', role, text });
+        },
+        // Step 3.4.4: Notify client if the user interrupted the AI mid-speech
+        onInterrupted: () => {
+          this.sendJson(client, { type: 'interrupted' });
+        },
+        // Step 3.4.5: When AI finishes its turn, restart idle timer and notify client
+        onTurnComplete: () => {
+          this.resetIdleTimer(client);
+          this.sendJson(client, { type: 'turn_complete' });
+        },
+        // Step 3.4.6: Gracefully end the call when AI invokes the end_call tool
+        onCallEnded: (reason?: string) => {
           this.logger.log(
-            `Gemini Live session opened (model=${this.geminiLiveService.model})`,
+            `AI ended call gracefully (reason=${reason || 'user_goodbye'})`,
           );
+          this.sendJson(client, { type: 'call_ended', reason });
+          this.closeSession(client, true);
+          if (client.readyState === WebSocket.OPEN) {
+            client.close(1000, 'call_ended');
+          }
         },
-        onmessage: (message: LiveServerMessage) => {
-          if (message.setupComplete) markReady();
-          this.forwardGeminiMessage(client, message);
+        // Step 3.4.7: Log provider errors and send them to the client
+        onError: (code: VoiceErrorCode, message: string) => {
+          this.logger.error(`AI voice provider error (${code}): ${message}`);
+          this.sendJson(client, { type: 'error', code, message });
         },
-        onerror: (event: ErrorEvent) => {
-          const rawReason = event.message || 'Unknown Gemini Live error';
-          this.logger.error(`Gemini Live error: ${rawReason}`);
-          const mapped = mapGeminiError(rawReason);
-          this.sendJson(client, {
-            type: 'error',
-            code: mapped.code,
-            message: mapped.message,
-          });
-        },
-        onclose: (event: CloseEvent) => {
+        // Step 3.4.7: Clean up session and close client socket when the provider closes
+        onClose: (code: number, reason: string) => {
           this.logger.log(
-            `Gemini Live session closed (code=${event.code}, reason=${event.reason || 'none'})`,
+            `AI voice session closed (code=${code}, reason=${reason || 'none'})`,
           );
           this.sessions.delete(client);
 
+          // Step 3.4.8: If closed unexpectedly, send a mapped error message to the client first
           if (
             !this.intentionalCloses.has(client) &&
-            event.code !== 1000 &&
+            code !== 1000 &&
             client.readyState === WebSocket.OPEN
           ) {
-            const mapped = mapGeminiError(
-              event.reason || `Upstream voice connection closed (code ${event.code})`,
+            const mapped = mapVoiceProviderError(
+              reason || `Upstream voice connection closed (code ${code})`,
             );
             this.sendJson(client, {
               type: 'error',
               code:
-                mapped.code === 'GEMINI_SESSION_ERROR'
-                  ? 'GEMINI_SESSION_CLOSED'
+                mapped.code === 'AI_SESSION_ERROR'
+                  ? 'AI_SESSION_CLOSED'
                   : mapped.code,
               message: mapped.message,
             });
@@ -139,32 +179,42 @@ export class VoiceGateway
         },
       });
 
+      // Step 3.5: Save the active session and start idle & max-duration timers
       this.sessions.set(client, session);
       this.startSessionTimers(client);
-      markReady();
 
+      // Step 3.6: Start listening for incoming messages (audio, text, end) from the client
       client.on('message', (raw: RawData) => {
         this.handleClientMessage(client, raw);
       });
     } catch (err) {
+      // Step 3.7: If connecting to the provider fails, send mapped error and close client socket
       const rawMessage = err instanceof Error ? err.message : String(err);
-      this.logger.error(`Failed to open Gemini Live session: ${rawMessage}`);
-      const mapped = mapGeminiError(rawMessage, 'GEMINI_CONNECTION_FAILED');
+      this.logger.error(`Failed to open AI voice session: ${rawMessage}`);
+      const mapped = mapVoiceProviderError(rawMessage, 'AI_CONNECTION_FAILED');
       this.sendErrorAndClose(client, mapped.code, mapped.message);
     }
   }
 
+  // Step 4: Handle client disconnecting from `/ws/voice`
   handleDisconnect(client: WebSocket) {
+    // Step 4.1: Log disconnection
     this.logger.log('Client disconnected from /ws/voice');
+    // Step 4.2: Cleanly close the associated AI session and timers
     this.closeSession(client, true);
   }
 
-  /** Gracefully close all active Gemini Live sessions on server/Docker shutdown. */
+  // Step 5: Gracefully close all active voice sessions on server/Docker shutdown
   onModuleDestroy() {
+    // Step 5.1: Skip if there are no active sessions
     if (this.sessions.size === 0) return;
+
+    // Step 5.2: Log how many sessions are being closed
     this.logger.log(
       `Closing ${this.sessions.size} active voice session(s) for shutdown...`,
     );
+
+    // Step 5.3: Loop through each client, close its AI session, and close its WebSocket
     for (const [client] of this.sessions) {
       this.closeSession(client, true);
       if (client.readyState === WebSocket.OPEN) {
@@ -173,10 +223,13 @@ export class VoiceGateway
     }
   }
 
+  // Step 6: Parse and route incoming WebSocket messages from the browser client
   private handleClientMessage(client: WebSocket, raw: RawData) {
+    // Step 6.1: Ensure this client still has an active AI session
     const activeSession = this.sessions.get(client);
     if (!activeSession) return;
 
+    // Step 6.2: Parse raw WebSocket payload as JSON (send error if invalid)
     let parsed: ClientWsMessage;
     try {
       parsed = JSON.parse(rawDataToString(raw)) as ClientWsMessage;
@@ -190,6 +243,7 @@ export class VoiceGateway
     }
 
     try {
+      // Step 6.3: Handle 'audio' packets -> validate, reset idle timer, track latency, forward PCM to provider
       if (parsed.type === 'audio') {
         if (!parsed.data) {
           this.sendJson(client, {
@@ -204,9 +258,8 @@ export class VoiceGateway
           lastUserInputAt: Date.now(),
           awaitingFirstAudio: true,
         });
-        activeSession.sendRealtimeInput({
-          audio: { data: parsed.data, mimeType: 'audio/pcm;rate=16000' },
-        });
+        activeSession.sendAudio(parsed.data);
+        // Step 6.4: Handle 'text' messages -> trim & cap length, reset idle timer, track latency, forward to provider
       } else if (parsed.type === 'text' && parsed.text?.trim()) {
         const text = parsed.text.trim().slice(0, MAX_CLIENT_TEXT_LENGTH);
         this.resetIdleTimer(client);
@@ -214,9 +267,11 @@ export class VoiceGateway
           lastUserInputAt: Date.now(),
           awaitingFirstAudio: true,
         });
-        activeSession.sendRealtimeInput({ text });
+        activeSession.sendText(text);
+        // Step 6.5: Handle 'end' message -> intentionally close the voice session
       } else if (parsed.type === 'end') {
         this.closeSession(client, true);
+        // Step 6.6: Reject any unsupported message type
       } else {
         this.sendJson(client, {
           type: 'error',
@@ -225,8 +280,9 @@ export class VoiceGateway
         });
       }
     } catch (err) {
+      // Step 6.7: Handle errors while forwarding input to the provider
       const msg = err instanceof Error ? err.message : String(err);
-      this.logger.error(`Failed to forward audio/text to Gemini: ${msg}`);
+      this.logger.error(`Failed to forward audio/text to AI provider: ${msg}`);
       this.sendJson(client, {
         type: 'error',
         code: 'AUDIO_FORWARD_FAILED',
@@ -235,62 +291,12 @@ export class VoiceGateway
     }
   }
 
-  private forwardGeminiMessage(client: WebSocket, message: LiveServerMessage) {
-    const serverContent = message.serverContent;
-    if (!serverContent) return;
-
-    if (serverContent.interrupted) {
-      this.sendJson(client, { type: 'interrupted' });
-    }
-
-    if (serverContent.inputTranscription?.text) {
-      this.sendJson(client, {
-        type: 'transcript',
-        role: 'user',
-        text: serverContent.inputTranscription.text,
-      });
-    }
-
-    if (serverContent.outputTranscription?.text) {
-      this.sendJson(client, {
-        type: 'transcript',
-        role: 'assistant',
-        text: serverContent.outputTranscription.text,
-      });
-    }
-
-    const parts = serverContent.modelTurn?.parts;
-    if (parts) {
-      for (const part of parts) {
-        if (part.inlineData?.data) {
-          // Pause idle countdown while the AI is actively speaking
-          this.clearIdleTimer(client);
-          const timing = this.turnTiming.get(client);
-          if (timing?.awaitingFirstAudio) {
-            this.logger.log(
-              `First AI audio byte latency: ${Date.now() - timing.lastUserInputAt}ms`,
-            );
-            timing.awaitingFirstAudio = false;
-          }
-          this.sendJson(client, {
-            type: 'audio',
-            data: part.inlineData.data,
-            mimeType: part.inlineData.mimeType || 'audio/pcm;rate=24000',
-          });
-        }
-      }
-    }
-
-    if (serverContent.turnComplete) {
-      // AI finished speaking: restart idle timer waiting for caller's next turn
-      this.resetIdleTimer(client);
-      this.sendJson(client, { type: 'turn_complete' });
-    }
-  }
-
+  // Step 7: Start both the idle timeout and max call duration timers for a new session
   private startSessionTimers(client: WebSocket) {
+    // Step 7.1: Start the inactivity (idle) timer
     this.resetIdleTimer(client);
 
+    // Step 7.2: Start the hard max-duration timer to cap total call length
     const maxTimer = setTimeout(() => {
       this.logger.log('Closing voice session: max call duration reached');
       this.closeSession(client, true);
@@ -303,8 +309,12 @@ export class VoiceGateway
     this.maxDurationTimers.set(client, maxTimer);
   }
 
+  // Step 8: Reset (restart) the idle inactivity timer for a client
   private resetIdleTimer(client: WebSocket) {
+    // Step 8.1: Clear any existing idle timer first
     this.clearIdleTimer(client);
+
+    // Step 8.2: Schedule a new timeout to end the call if no activity occurs
     const timer = setTimeout(() => {
       this.logger.log('Closing voice session: idle timeout');
       this.closeSession(client, true);
@@ -317,16 +327,22 @@ export class VoiceGateway
     this.idleTimers.set(client, timer);
   }
 
+  // Step 9: Stop and remove the idle timer for a client
   private clearIdleTimer(client: WebSocket) {
+    // Step 9.1: Look up existing idle timer
     const existing = this.idleTimers.get(client);
+    // Step 9.2: Cancel it and remove from map if present
     if (existing) {
       clearTimeout(existing);
       this.idleTimers.delete(client);
     }
   }
 
+  // Step 10: Stop and remove both idle and max-duration timers for a client
   private clearAllTimers(client: WebSocket) {
+    // Step 10.1: Clear the idle timer
     this.clearIdleTimer(client);
+    // Step 10.2: Clear and remove the max-duration timer if present
     const maxTimer = this.maxDurationTimers.get(client);
     if (maxTimer) {
       clearTimeout(maxTimer);
@@ -334,11 +350,16 @@ export class VoiceGateway
     }
   }
 
+  // Step 11: Cleanly tear down a client's AI voice session and timers
   private closeSession(client: WebSocket, intentional = false) {
+    // Step 11.1: Stop all active timers for this client
     this.clearAllTimers(client);
+    // Step 11.2: Mark close as intentional so onClose doesn't treat it as an error
     if (intentional) this.intentionalCloses.add(client);
+    // Step 11.3: Look up the active AI session (exit if already removed)
     const session = this.sessions.get(client);
     if (!session) return;
+    // Step 11.4: Close the AI session safely and remove it from the map
     try {
       session.close();
     } catch {
@@ -347,18 +368,23 @@ export class VoiceGateway
     this.sessions.delete(client);
   }
 
+  // Step 12: Send a structured error message to the client and close the WebSocket
   private sendErrorAndClose(
     client: WebSocket,
     code: VoiceErrorCode,
     message: string,
   ) {
+    // Step 12.1: Send error JSON payload to client
     this.sendJson(client, { type: 'error', code, message });
+    // Step 12.2: Close the WebSocket with code 1011 if still open
     if (client.readyState === WebSocket.OPEN) {
       client.close(1011, code);
     }
   }
 
+  // Step 13: Safely serialize and send a JSON message to an open WebSocket client
   private sendJson(client: WebSocket, payload: ServerWsMessage) {
+    // Step 13.1: Only send if the client socket is currently open
     if (client.readyState === WebSocket.OPEN) {
       client.send(JSON.stringify(payload));
     }

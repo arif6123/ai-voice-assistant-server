@@ -1,5 +1,5 @@
 /**
- * Incoming JSON message format sent by the Next.js frontend over `/ws/voice`.
+ * Incoming JSON message format sent by the frontend over `/ws/voice`.
  */
 export interface ClientWsMessage {
   type: 'audio' | 'text' | 'end';
@@ -8,7 +8,7 @@ export interface ClientWsMessage {
 }
 
 /**
- * Machine-readable error codes sent to the frontend alongside a friendly `message`.
+ * Provider-agnostic error codes sent to the frontend alongside a friendly `message`.
  */
 export type VoiceErrorCode =
   | 'MISSING_API_KEY'
@@ -17,9 +17,9 @@ export type VoiceErrorCode =
   | 'MODEL_NOT_FOUND'
   | 'IDLE_TIMEOUT'
   | 'MAX_DURATION_REACHED'
-  | 'GEMINI_CONNECTION_FAILED'
-  | 'GEMINI_SESSION_ERROR'
-  | 'GEMINI_SESSION_CLOSED'
+  | 'AI_CONNECTION_FAILED'
+  | 'AI_SESSION_ERROR'
+  | 'AI_SESSION_CLOSED'
   | 'INVALID_CLIENT_MESSAGE'
   | 'AUDIO_FORWARD_FAILED';
 
@@ -37,4 +37,5 @@ export type ServerWsMessage =
   | { type: 'transcript'; role: 'user' | 'assistant'; text: string }
   | { type: 'interrupted' }
   | { type: 'turn_complete' }
+  | { type: 'call_ended'; reason?: string }
   | { type: 'error'; code: VoiceErrorCode; message: string };

@@ -30,9 +30,12 @@
 10. **Graceful Error Recovery**
     - Calm inline error handling with `"Try again"` if microphone access is denied or the connection drops.
 
+11. **Voice-Activated Graceful Call Ending (`end_call`)**
+    - Automatically ends the call on both backend and frontend when the caller says goodbye or asks to hang up/cancel (in English, Bangla, etc.), letting the assistant finish speaking its goodbye before disconnecting cleanly.
+
 ---
 
 ### Optional / Future Features
-11. **Automatic Email & Meeting Link Delivery** — Automatically email the client/team or generate a Google Meet / Zoom link upon booking.
-12. **Database Persistence & Admin Dashboard** — Move from local JSON storage to PostgreSQL with an admin login.
-13. **Phone Number (SIP / Twilio) Support** — Allow clients to call a real phone number.
+12. **Automatic Email & Meeting Link Delivery** — Automatically email the client/team or generate a Google Meet / Zoom link upon booking.
+13. **Database Persistence & Admin Dashboard** — Move from local JSON storage to PostgreSQL with an admin login.
+14. **Phone Number (SIP / Twilio) Support** — Allow clients to call a real phone number.

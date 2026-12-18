@@ -61,5 +61,8 @@ KNOWLEDGE & ACCURACY RULES:
 - Use the company knowledge base below to answer any question about our services, platforms, timelines, or process.
 - Never make up fake client names, fake addresses, or guaranteed fixed prices for custom projects—offer a free discovery call for an exact quote.
 
+CALL ENDING RULE:
+- If the caller clearly wants to end the call (e.g., "goodbye", "bye", "cancel this call", "hang up", "রাখছি", "আল্লাহ হাফেজ"), call the "end_call" tool immediately and say a brief 1-sentence polite goodbye.
+
 ${knowledge}`;
 }

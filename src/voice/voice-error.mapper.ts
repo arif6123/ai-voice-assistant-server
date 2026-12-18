@@ -1,12 +1,12 @@
 import type { MappedVoiceError, VoiceErrorCode } from './voice.types.js';
 
 /**
- * Translates raw Gemini / WebSocket error strings into clear, user-friendly
- * messages and error codes that the frontend can display cleanly.
+ * Translates raw AI provider / WebSocket error strings into clear, user-friendly
+ * messages and provider-agnostic error codes for the frontend.
  */
-export function mapGeminiError(
+export function mapVoiceProviderError(
   rawError: string,
-  fallbackCode: VoiceErrorCode = 'GEMINI_SESSION_ERROR',
+  fallbackCode: VoiceErrorCode = 'AI_SESSION_ERROR',
 ): MappedVoiceError {
   const lower = rawError.toLowerCase();
 
@@ -20,7 +20,7 @@ export function mapGeminiError(
     return {
       code: 'INVALID_API_KEY',
       message:
-        'Gemini API key was rejected. Please verify GEMINI_API_KEY in the server .env file.',
+        'AI provider API key was rejected. Please verify the API key in the server .env file.',
     };
   }
 
@@ -46,7 +46,7 @@ export function mapGeminiError(
     return {
       code: 'MODEL_NOT_FOUND',
       message:
-        'Configured Gemini Live model is unavailable or unsupported for this API key.',
+        'Configured AI voice model is unavailable or unsupported for this API key.',
     };
   }
 

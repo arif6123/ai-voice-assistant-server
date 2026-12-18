@@ -1,8 +1,39 @@
 import { Module } from '@nestjs/common';
-import { GeminiLiveService } from './gemini-live.service.js';
+import { ConfigService } from '@nestjs/config';
+import { GeminiVoiceProvider } from './providers/gemini-voice.provider.js';
+import {
+  VOICE_PROVIDER,
+  type VoiceProvider,
+} from './providers/voice-provider.interface.js';
 import { VoiceGateway } from './voice.gateway.js';
 
 @Module({
-  providers: [GeminiLiveService, VoiceGateway],
+  providers: [
+    GeminiVoiceProvider,
+    {
+      provide: VOICE_PROVIDER,
+      inject: [ConfigService, GeminiVoiceProvider],
+      useFactory: (
+        configService: ConfigService,
+        geminiProvider: GeminiVoiceProvider,
+      ): VoiceProvider => {
+        const selected = (
+          configService.get<string>('AI_VOICE_PROVIDER') || 'gemini'
+        )
+          .trim()
+          .toLowerCase();
+
+        switch (selected) {
+          case 'gemini':
+            return geminiProvider;
+          default:
+            throw new Error(
+              `Unsupported AI_VOICE_PROVIDER "${selected}". Supported providers: gemini.`,
+            );
+        }
+      },
+    },
+    VoiceGateway,
+  ],
 })
 export class VoiceModule {}
