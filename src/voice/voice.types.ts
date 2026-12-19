@@ -32,7 +32,7 @@ export interface MappedVoiceError {
  * Outgoing JSON message union sent from NestJS to the frontend over `/ws/voice`.
  */
 export type ServerWsMessage =
-  | { type: 'ready' }
+  | { type: 'ready'; conversationId?: string }
   | { type: 'audio'; data: string; mimeType: string }
   | { type: 'transcript'; role: 'user' | 'assistant'; text: string }
   | { type: 'interrupted' }

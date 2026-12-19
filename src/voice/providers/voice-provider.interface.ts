@@ -5,6 +5,8 @@ export const VOICE_PROVIDER = Symbol('VOICE_PROVIDER');
 export interface VoiceSessionOptions {
   /** Optional voice override (e.g. 'Aoede', 'Puck', 'Zephyr') */
   voice?: string;
+  /** Recent chat/voice transcript loaded from DB so voice remembers prior messages */
+  priorContext?: string;
 }
 
 /**

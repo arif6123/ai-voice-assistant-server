@@ -121,7 +121,7 @@ export class GeminiVoiceProvider implements VoiceProvider {
             prebuiltVoiceConfig: { voiceName },
           },
         },
-        systemInstruction: buildVoiceSystemInstruction(),
+        systemInstruction: buildVoiceSystemInstruction(options?.priorContext),
         tools: [{ functionDeclarations: [END_CALL_TOOL] }],
         thinkingConfig: { thinkingBudget: 0 },
         realtimeInputConfig: {

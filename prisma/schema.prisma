@@ -1,0 +1,89 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+
+enum ConversationChannel {
+  VOICE
+  CHAT
+  HYBRID
+}
+
+enum ConversationStatus {
+  ACTIVE
+  ENDED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+enum MeetingStatus {
+  PENDING_LINK
+  LINK_SENT
+  COMPLETED
+  CANCELLED
+}
+
+model Conversation {
+  id              String              @id @default(cuid())
+  channel         ConversationChannel
+  status          ConversationStatus  @default(ACTIVE)
+  visitorName     String?             @map("visitor_name")
+  visitorEmail    String?             @map("visitor_email")
+  visitorPhone    String?             @map("visitor_phone")
+  interestedTopic String?             @map("interested_topic")
+  summary         String?
+  createdAt       DateTime            @default(now()) @map("created_at")
+  endedAt         DateTime?           @map("ended_at")
+  updatedAt       DateTime            @updatedAt @map("updated_at")
+
+  messages Message[]
+  meetings Meeting[]
+
+  @@index([status, createdAt])
+  @@index([channel, createdAt])
+  @@map("conversations")
+}
+
+model Message {
+  id             String      @id @default(cuid())
+  conversationId String      @map("conversation_id")
+  role           MessageRole
+  content        String
+  createdAt      DateTime    @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model Meeting {
+  id             String        @id @default(cuid())
+  conversationId String?       @map("conversation_id")
+  clientName     String        @map("client_name")
+  clientEmail    String        @map("client_email")
+  clientPhone    String?       @map("client_phone")
+  preferredDate  String        @map("preferred_date")
+  preferredTime  String        @map("preferred_time")
+  topic          String
+  notes          String?
+  status         MeetingStatus @default(PENDING_LINK)
+  meetingLink    String?       @map("meeting_link")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([clientEmail])
+  @@map("meetings")
+}
