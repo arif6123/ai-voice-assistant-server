@@ -7,7 +7,8 @@ Frontend companion repository: [ai-voice-assistant-client](https://github.com/ar
 ## Features
 - **Real-time Bidirectional PCM Audio:** Streams `16 kHz` Int16 PCM mono audio in and `24 kHz` Int16 PCM mono audio out over `/ws/voice`.
 - **Low-Latency Voice Tuning:** `thinkingBudget: 0`, tuned **VAD (Voice Activity Detection)** (`START_SENSITIVITY_LOW`, `END_SENSITIVITY_HIGH`, `silenceDurationMs: 400`), and `gemini-3.1-flash-live-preview` on `v1beta`.
-- **Barge-In & Live Transcripts:** Native mid-sentence interruption (`interrupted`) plus real-time input/output transcription.
+- **Barge-In, Live Transcripts & Voice Hangup:** Native mid-sentence interruption (`interrupted`), real-time input/output transcription, and AI-initiated graceful call ending (`end_call` → `call_ended`).
+- **Provider-Agnostic Adapter Layer:** `VoiceGateway` depends only on `VoiceProvider` (`AI_VOICE_PROVIDER=gemini`), keeping `@google/genai` SDK logic isolated inside `GeminiVoiceProvider`.
 - **Billing & Lifecycle Guards:** Configurable `60s` idle auto-disconnect (`IDLE_TIMEOUT`), `10m` max call duration cap (`MAX_DURATION_REACHED`), and `OnModuleDestroy` graceful shutdown cleanup.
 - **Config-Driven Knowledge:** Load your own company profile from an external Markdown file (`config/*.knowledge.md` is git-ignored) with an included open-source template (`config/company-knowledge.example.md`).
 
@@ -28,6 +29,7 @@ Server starts on `http://localhost:4000` (WebSocket: `ws://localhost:4000/ws/voi
 | :--- | :--- | :--- |
 | `PORT` | `4000` | HTTP & WebSocket server port |
 | `CLIENT_ORIGIN` | `http://localhost:3000` | Comma-separated allowed CORS origins |
+| `AI_VOICE_PROVIDER` | `gemini` | Active real-time voice provider adapter |
 | `GEMINI_API_KEY` | *(required)* | Google AI Studio API key |
 | `GEMINI_LIVE_MODEL` | `gemini-3.1-flash-live-preview` | Gemini Live native audio model (`v1beta`) |
 | `GEMINI_VOICE_NAME` | `Aoede` | Prebuilt neural voice (`Aoede`, `Zephyr`, `Kore`, `Puck`, `Charon`, `Fenrir`, `Leda`, `Orus`) |
@@ -53,7 +55,14 @@ Server starts on `http://localhost:4000` (WebSocket: `ws://localhost:4000/ws/voi
   - `{ "type": "transcript", "role": "user" | "assistant", "text": "..." }`
   - `{ "type": "interrupted" }`
   - `{ "type": "turn_complete" }`
+  - `{ "type": "call_ended", "reason": "caller_goodbye" }`
   - `{ "type": "error", "code": "<VoiceErrorCode>", "message": "..." }`
+
+## Documentation
+- [Implemented Features](./docs/feature.md)
+- [Prebuilt Neural Voices](./docs/voices.md)
+- [Billing & Idle Cost Protection](./docs/cost-protection.md)
+- [Latency Optimization (10–15s → ~1s)](./docs/problem-solution/latency-optimization.md)
 
 ## Docker
 
