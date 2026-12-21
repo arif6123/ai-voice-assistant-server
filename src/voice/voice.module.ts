@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ConversationsModule } from '../conversations/conversations.module.js';
+import { MeetingsModule } from '../meetings/meetings.module.js';
 import { GeminiVoiceProvider } from './providers/gemini-voice.provider.js';
 import {
   VOICE_PROVIDER,
@@ -9,7 +10,7 @@ import {
 import { VoiceGateway } from './voice.gateway.js';
 
 @Module({
-  imports: [ConversationsModule],
+  imports: [ConversationsModule, MeetingsModule],
   providers: [
     GeminiVoiceProvider,
     {

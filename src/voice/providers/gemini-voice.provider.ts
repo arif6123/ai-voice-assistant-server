@@ -35,6 +35,21 @@ const END_CALL_TOOL: FunctionDeclaration = {
     },
   },
 };
+
+const OPEN_BOOKING_FORM_TOOL: FunctionDeclaration = {
+  name: 'open_booking_form',
+  description:
+    'Open the inline meeting booking form on the caller screen when they want to schedule a discovery call or meeting.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      topic: {
+        type: Type.STRING,
+        description: 'Short project topic mentioned by the caller.',
+      },
+    },
+  },
+};
 const DEFAULT_LIVE_MODEL = 'gemini-3.1-flash-live-preview';
 const DEFAULT_VOICE_NAME = 'Aoede';
 
@@ -122,7 +137,11 @@ export class GeminiVoiceProvider implements VoiceProvider {
           },
         },
         systemInstruction: buildVoiceSystemInstruction(options?.priorContext),
-        tools: [{ functionDeclarations: [END_CALL_TOOL] }],
+        tools: [
+          {
+            functionDeclarations: [END_CALL_TOOL, OPEN_BOOKING_FORM_TOOL],
+          },
+        ],
         thinkingConfig: { thinkingBudget: 0 },
         realtimeInputConfig: {
           automaticActivityDetection: {
@@ -144,36 +163,75 @@ export class GeminiVoiceProvider implements VoiceProvider {
         onmessage: (message: LiveServerMessage) => {
           if (message.setupComplete) emitReadyOnce();
 
-          // Handle end_call tool invocation from Gemini
+          // Handle tool invocations from Gemini (end_call & schedule_meeting)
           const calls = message.toolCall?.functionCalls;
           if (calls && calls.length > 0 && rawSessionRef) {
-            const responses = calls.map((call) => {
-              if (call.name === 'end_call') {
-                const args = (call.args ?? {}) as { reason?: string };
-                pendingEndReason = args.reason || 'caller_goodbye';
-                // Safety fallback if turnComplete never arrives
-                clearEndTimer();
-                endFallbackTimer = setTimeout(
-                  () => finishCallOnce(pendingEndReason ?? undefined),
-                  END_CALL_FALLBACK_MS,
-                );
-                return {
-                  id: call.id,
-                  name: call.name,
-                  response: {
-                    ok: true,
-                    instruction:
-                      'Say a brief 1-sentence polite goodbye now, then stop.',
-                  },
-                };
-              }
-              return {
-                id: call.id,
-                name: call.name,
-                response: { error: `Unknown tool: ${call.name ?? 'unnamed'}` },
-              };
-            });
-            rawSessionRef.sendToolResponse({ functionResponses: responses });
+            const activeRawSession = rawSessionRef;
+            void (async () => {
+              const responses = await Promise.all(
+                calls.map(async (call) => {
+                  if (call.name === 'end_call') {
+                    const args = (call.args ?? {}) as { reason?: string };
+                    pendingEndReason = args.reason || 'caller_goodbye';
+                    clearEndTimer();
+                    endFallbackTimer = setTimeout(
+                      () => finishCallOnce(pendingEndReason ?? undefined),
+                      END_CALL_FALLBACK_MS,
+                    );
+                    return {
+                      id: call.id,
+                      name: call.name,
+                      response: {
+                        ok: true,
+                        instruction:
+                          'Say a brief 1-sentence polite goodbye now, then stop.',
+                      },
+                    };
+                  }
+
+                  if (call.name === 'open_booking_form') {
+                    const args = (call.args ?? {}) as { topic?: string };
+                    callbacks.onUiAction?.('SHOW_BOOKING_FORM', {
+                      topic: args.topic?.trim() || undefined,
+                    });
+                    return {
+                      id: call.id,
+                      name: call.name,
+                      response: {
+                        ok: true,
+                        instruction:
+                          'Tell the caller briefly that the booking form is now open on screen so they can pick a date, time, and enter their name and email.',
+                      },
+                    };
+                  }
+
+                  if (
+                    call.name === 'schedule_meeting' &&
+                    callbacks.onScheduleMeeting
+                  ) {
+                    const result = await callbacks.onScheduleMeeting(
+                      (call.args ?? {}) as Record<string, unknown>,
+                    );
+                    return {
+                      id: call.id,
+                      name: call.name,
+                      response: result,
+                    };
+                  }
+
+                  return {
+                    id: call.id,
+                    name: call.name,
+                    response: {
+                      error: `Unknown tool: ${call.name ?? 'unnamed'}`,
+                    },
+                  };
+                }),
+              );
+              activeRawSession.sendToolResponse({
+                functionResponses: responses,
+              });
+            })();
           }
 
           this.dispatchServerMessage(message, callbacks);

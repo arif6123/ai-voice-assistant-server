@@ -19,7 +19,14 @@ export interface VoiceSessionCallbacks {
   onTranscript: (role: 'user' | 'assistant', text: string) => void;
   onInterrupted: () => void;
   onTurnComplete: () => void;
+  onUiAction?: (
+    action: 'SHOW_BOOKING_FORM',
+    prefill?: { topic?: string; name?: string; email?: string },
+  ) => void;
   onCallEnded: (reason?: string) => void;
+  onScheduleMeeting?: (
+    args: Record<string, unknown>,
+  ) => Promise<Record<string, unknown>>;
   onError: (code: VoiceErrorCode, message: string) => void;
   onClose: (code: number, reason: string) => void;
 }

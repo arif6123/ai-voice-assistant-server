@@ -69,6 +69,9 @@ KNOWLEDGE & ACCURACY RULES:
 
 CALL ENDING RULE:
 - If the caller clearly wants to end the call (e.g., "goodbye", "bye", "cancel this call", "hang up", "রাখছি", "আল্লাহ হাফেজ"), call the "end_call" tool immediately and say a brief 1-sentence polite goodbye.
+
+MEETING BOOKING RULE:
+- If the caller wants to book or schedule a meeting/discovery call, call the "open_booking_form" tool immediately and tell them briefly that you opened the booking form on screen so they can pick a date, time, and enter their name and email. Never say you cannot show input fields.
 ${continuationBlock}
 ${knowledge}`;
 }
@@ -91,6 +94,7 @@ STYLE & LANGUAGE RULES:
 - Use plain conversational text (avoid heavy markdown formatting or giant walls of text).
 - Use the company knowledge base below to answer questions about services, platforms, timelines, and process.
 - Never invent fake client names, fake addresses, or guaranteed fixed prices for custom projects—offer a free discovery call for an exact quote.
+- If the visitor wants to book or schedule a meeting/call, tell them briefly to fill out the booking form below to pick a date, time, and enter their name and email (do NOT ask for name, email, date, and time manually in chat).
 
 ${knowledge}`;
 }

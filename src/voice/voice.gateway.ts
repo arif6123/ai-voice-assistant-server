@@ -10,6 +10,10 @@ import WebSocket, { type RawData } from 'ws';
 import { ConversationInsightsService } from '../conversations/conversation-insights.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import {
+  MeetingsService,
+  type CreateMeetingInput,
+} from '../meetings/meetings.service.js';
+import {
   VOICE_PROVIDER,
   type VoiceProvider,
   type VoiceSession,
@@ -24,6 +28,8 @@ import type {
 const MAX_CLIENT_TEXT_LENGTH = 2000;
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_DURATION_MS = 600_000;
+const VOICE_BOOKING_INTENT_REGEX =
+  /\b(book|schedule|appointment|meeting|discovery call|consultation|call slot)\b|মিটিং|বুক|সিডিউল|অ্যাপয়েন্টমেন্ট/i;
 
 // Step 1: Helper function to convert incoming raw WebSocket data into a UTF-8 string
 function rawDataToString(raw: RawData): string {
@@ -57,6 +63,7 @@ export class VoiceGateway
   private readonly idleTimers = new Map<WebSocket, NodeJS.Timeout>();
   private readonly maxDurationTimers = new Map<WebSocket, NodeJS.Timeout>();
   private readonly intentionalCloses = new WeakSet<WebSocket>();
+  private readonly bookingFormSentAt = new WeakMap<WebSocket, number>();
   private readonly turnTiming = new WeakMap<
     WebSocket,
     { lastUserInputAt: number; awaitingFirstAudio: boolean }
@@ -69,6 +76,7 @@ export class VoiceGateway
     @Inject(VOICE_PROVIDER) private readonly voiceProvider: VoiceProvider,
     private readonly conversationsService: ConversationsService,
     private readonly insightsService: ConversationInsightsService,
+    private readonly meetingsService: MeetingsService,
     configService: ConfigService,
   ) {
     // Step 2.1: Read custom timeout values from environment variables
@@ -171,6 +179,22 @@ export class VoiceGateway
           onTranscript: (role: 'user' | 'assistant', text: string) => {
             this.bufferTranscript(client, role, text);
             this.sendJson(client, { type: 'transcript', role, text });
+            // Safety fallback: if caller asks to book a meeting/schedule by voice, auto-open booking form (10s dedup)
+            if (role === 'user') {
+              const buffered = this.transcriptBuffers.get(client);
+              const lastSent = this.bookingFormSentAt.get(client) ?? 0;
+              if (
+                buffered?.role === 'user' &&
+                Date.now() - lastSent > 10_000 &&
+                VOICE_BOOKING_INTENT_REGEX.test(buffered.text)
+              ) {
+                this.bookingFormSentAt.set(client, Date.now());
+                this.sendJson(client, {
+                  type: 'ui_action',
+                  action: 'SHOW_BOOKING_FORM',
+                });
+              }
+            }
           },
           // Step 3.4.4: Notify client if the user interrupted the AI mid-speech
           onInterrupted: () => {
@@ -183,6 +207,11 @@ export class VoiceGateway
             this.resetIdleTimer(client);
             this.sendJson(client, { type: 'turn_complete' });
           },
+          // Step 3.4.5.1: Forward UI actions (e.g. open inline booking card) to browser
+          onUiAction: (action, prefill) => {
+            this.bookingFormSentAt.set(client, Date.now());
+            this.sendJson(client, { type: 'ui_action', action, prefill });
+          },
         // Step 3.4.6: Gracefully end the call when AI invokes the end_call tool
         onCallEnded: (reason?: string) => {
           this.logger.log(
@@ -192,6 +221,39 @@ export class VoiceGateway
           this.closeSession(client, true);
           if (client.readyState === WebSocket.OPEN) {
             client.close(1000, 'call_ended');
+          }
+        },
+        // Step 3.4.6b: Execute schedule_meeting tool, notify browser UI, and return result to AI
+        onScheduleMeeting: async (args: Record<string, unknown>) => {
+          try {
+            const input = args as Partial<CreateMeetingInput>;
+            const { clientPayload } = await this.meetingsService.create({
+              conversationId: this.conversationIds.get(client),
+              clientName: String(input.clientName ?? ''),
+              clientEmail: String(input.clientEmail ?? ''),
+              clientPhone: input.clientPhone
+                ? String(input.clientPhone)
+                : undefined,
+              preferredDate: String(input.preferredDate ?? ''),
+              preferredTime: String(input.preferredTime ?? ''),
+              timezone: input.timezone ? String(input.timezone) : undefined,
+              topic: String(input.topic ?? ''),
+              notes: input.notes ? String(input.notes) : undefined,
+            });
+            this.sendJson(client, {
+              type: 'meeting_booked',
+              meeting: clientPayload,
+            });
+            return {
+              ok: true,
+              meeting: clientPayload,
+              note: clientPayload.meetingLink
+                ? 'Google Meet link generated and calendar invite emailed to attendee.'
+                : 'Meeting saved; team will email the meeting link shortly.',
+            };
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            return { ok: false, error: msg };
           }
         },
         // Step 3.4.7: Log provider errors and send them to the client

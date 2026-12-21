@@ -1,3 +1,5 @@
+import type { ClientMeetingPayload } from '../meetings/meetings.service.js';
+
 /**
  * Incoming JSON message format sent by the frontend over `/ws/voice`.
  */
@@ -37,5 +39,11 @@ export type ServerWsMessage =
   | { type: 'transcript'; role: 'user' | 'assistant'; text: string }
   | { type: 'interrupted' }
   | { type: 'turn_complete' }
+  | {
+      type: 'ui_action';
+      action: 'SHOW_BOOKING_FORM';
+      prefill?: { topic?: string; name?: string; email?: string };
+    }
+  | { type: 'meeting_booked'; meeting: ClientMeetingPayload }
   | { type: 'call_ended'; reason?: string }
   | { type: 'error'; code: VoiceErrorCode; message: string };
