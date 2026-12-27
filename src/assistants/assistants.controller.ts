@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   Patch,
   Post,
@@ -81,7 +82,8 @@ export class AssistantsController {
   })
   getPublicAssistant(
     @Param('identifier') identifier: string,
+    @Headers('origin') origin?: string,
   ): Promise<PublicAssistantInfo> {
-    return this.assistantsService.getPublicByIdentifier(identifier);
+    return this.assistantsService.getPublicByIdentifier(identifier, origin);
   }
 }

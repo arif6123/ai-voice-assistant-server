@@ -1,9 +1,28 @@
+import type { CorsOptionsDelegate } from '@nestjs/common/interfaces/external/cors-options.interface.js';
+import type { Request } from 'express';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { WsAdapter } from '@nestjs/platform-ws';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { GlobalExceptionFilter } from './common/filters/http-exception.filter.js';
+
+const PUBLIC_TENANT_PATH_PREFIXES = [
+  '/api/public/',
+  '/api/chat',
+  '/api/meetings/slots',
+];
+
+function isPublicTenantRoute(method: string, rawUrl: string): boolean {
+  const path = rawUrl.split('?')[0];
+  if (PUBLIC_TENANT_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))) {
+    return true;
+  }
+  if (path === '/api/meetings' && (method === 'POST' || method === 'OPTIONS')) {
+    return true;
+  }
+  return false;
+}
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -31,10 +50,33 @@ async function bootstrap() {
     .map((origin) => origin.trim())
     .filter(Boolean);
 
-  app.enableCors({
-    origin: allowedOrigins,
-    credentials: true,
-  });
+  const corsDelegate: CorsOptionsDelegate<Request> = (req, callback) => {
+    const origin = req.headers.origin;
+    const method = req.method?.toUpperCase() ?? 'GET';
+    const url = req.url ?? '';
+
+    // Public multi-tenant widget/API routes: allow browser Origin through CORS;
+    // per-company allowedDomains is enforced in TenantOriginGuard / isOriginAllowed
+    if (isPublicTenantRoute(method, url)) {
+      callback(null, {
+        origin: true,
+        credentials: false,
+        methods: ['GET', 'POST', 'OPTIONS'],
+        allowedHeaders: ['Content-Type', 'X-Assistant-Key'],
+        maxAge: 86400,
+      });
+      return;
+    }
+
+    // Private platform routes (Auth, Dashboard, Admin): strictly locked to CLIENT_ORIGIN
+    const isAllowedPlatformOrigin = !origin || allowedOrigins.includes(origin);
+    callback(null, {
+      origin: isAllowedPlatformOrigin,
+      credentials: true,
+    });
+  };
+
+  app.enableCors(corsDelegate);
 
   app.useWebSocketAdapter(new WsAdapter(app));
 

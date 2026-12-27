@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -422,10 +423,18 @@ export class AssistantsService {
     return assistant;
   }
 
-  async getPublicByIdentifier(identifier: string): Promise<PublicAssistantInfo> {
+  async getPublicByIdentifier(
+    identifier: string,
+    origin?: string,
+  ): Promise<PublicAssistantInfo> {
     const assistant = await this.resolveByIdentifier(identifier);
     if (!assistant) {
       throw new NotFoundException('Assistant not found.');
+    }
+    if (!this.isOriginAllowed(assistant, origin)) {
+      throw new ForbiddenException(
+        'This domain is not authorized to use this assistant.',
+      );
     }
 
     return {
