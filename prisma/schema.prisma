@@ -9,6 +9,27 @@ datasource db {
 }
 
 
+enum UserRole {
+  CUSTOMER
+  ADMIN
+}
+
+enum VoiceName {
+  Aoede
+  Kore
+  Zephyr
+  Leda
+  Puck
+  Charon
+  Fenrir
+  Orus
+}
+
+enum EmailDeliveryMode {
+  PLATFORM
+  CUSTOM_SMTP
+}
+
 enum ConversationChannel {
   VOICE
   CHAT
@@ -32,8 +53,67 @@ enum MeetingStatus {
   CANCELLED
 }
 
+model User {
+  id           String      @id @default(cuid())
+  email        String      @unique
+  passwordHash String      @map("password_hash")
+  role         UserRole    @default(CUSTOMER)
+  isActive     Boolean     @default(true) @map("is_active")
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  assistants Assistant[]
+
+  @@map("users")
+}
+
+model Assistant {
+  id                     String            @id @default(cuid())
+  userId                 String            @map("user_id")
+  publicKey              String            @unique @map("public_key")
+  brandName              String            @map("brand_name")
+  slug                   String            @unique
+  voiceName              VoiceName         @default(Aoede) @map("voice_name")
+  websiteUrl             String?           @map("website_url")
+  companySummary         String            @default("") @map("company_summary")
+  location               String            @default("")
+  workingHours           String            @default("") @map("working_hours")
+  contactEmail           String            @default("") @map("contact_email")
+  contactPhone           String            @default("") @map("contact_phone")
+  timezone               String            @default("Asia/Dhaka")
+  services               Json              @default("[]")
+  faqs                   Json              @default("[]")
+  aiRules                String[]          @default([]) @map("ai_rules")
+  extraNotes             String            @default("") @map("extra_notes")
+  compiledPrompt         String            @default("") @map("compiled_prompt")
+  bookingEnabled         Boolean           @default(true) @map("booking_enabled")
+  bookingDays            String[]          @default(["Sun", "Mon", "Tue", "Wed", "Thu"]) @map("booking_days")
+  bookingStartTime       String            @default("10:00") @map("booking_start_time")
+  bookingEndTime         String            @default("18:00") @map("booking_end_time")
+  bookingDurationMinutes Int               @default(30) @map("booking_duration_minutes")
+  staticMeetingUrl       String?           @map("static_meeting_url")
+  emailMode              EmailDeliveryMode @default(PLATFORM) @map("email_mode")
+  notificationEmail      String            @default("") @map("notification_email")
+  smtpHost               String?           @map("smtp_host")
+  smtpPort               Int?              @map("smtp_port")
+  smtpUser               String?           @map("smtp_user")
+  smtpPasswordEncrypted  String?           @map("smtp_password_encrypted")
+  allowedDomains         String[]          @default([]) @map("allowed_domains")
+  isActive               Boolean           @default(true) @map("is_active")
+  createdAt              DateTime          @default(now()) @map("created_at")
+  updatedAt              DateTime          @updatedAt @map("updated_at")
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+  meetings      Meeting[]
+
+  @@index([userId])
+  @@map("assistants")
+}
+
 model Conversation {
   id              String              @id @default(cuid())
+  assistantId     String?             @map("assistant_id")
   channel         ConversationChannel
   status          ConversationStatus  @default(ACTIVE)
   visitorName     String?             @map("visitor_name")
@@ -45,9 +125,11 @@ model Conversation {
   endedAt         DateTime?           @map("ended_at")
   updatedAt       DateTime            @updatedAt @map("updated_at")
 
-  messages Message[]
-  meetings Meeting[]
+  assistant Assistant? @relation(fields: [assistantId], references: [id], onDelete: SetNull)
+  messages  Message[]
+  meetings  Meeting[]
 
+  @@index([assistantId, createdAt])
   @@index([status, createdAt])
   @@index([channel, createdAt])
   @@map("conversations")
@@ -68,6 +150,7 @@ model Message {
 
 model Meeting {
   id             String        @id @default(cuid())
+  assistantId    String?       @map("assistant_id")
   conversationId String?       @map("conversation_id")
   clientName     String        @map("client_name")
   clientEmail    String        @map("client_email")
@@ -81,8 +164,10 @@ model Meeting {
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
 
+  assistant    Assistant?    @relation(fields: [assistantId], references: [id], onDelete: SetNull)
   conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
 
+  @@index([assistantId, preferredDate, preferredTime])
   @@index([status, createdAt])
   @@index([clientEmail])
   @@map("meetings")

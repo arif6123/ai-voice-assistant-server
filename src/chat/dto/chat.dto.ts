@@ -1,12 +1,23 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { MeetingItemDto } from '../../meetings/dto/meeting.dto.js';
 
 export class SendChatMessageDto {
+  @ApiPropertyOptional({
+    description: 'Optional tenant slug or publicKey.',
+    example: 'velotexa',
+  })
+  @IsOptional()
+  @IsString()
+  assistantKey?: string;
+
   @ApiPropertyOptional({
     description:
       'Existing PostgreSQL Conversation ID to continue a chat or hybrid voice+chat thread. Omit on the first message to start a new conversation.',
     example: 'cm9a1b2c30001xy1234567890',
   })
+  @IsOptional()
+  @IsString()
   conversationId?: string;
 
   @ApiProperty({
@@ -15,6 +26,9 @@ export class SendChatMessageDto {
     example: 'What web development services do you offer?',
     maxLength: 2000,
   })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2000)
   message!: string;
 }
 
@@ -23,6 +37,8 @@ export class EndChatDto {
     description: 'Conversation ID to mark as ENDED (typically sent on tab close via sendBeacon).',
     example: 'cm9a1b2c30001xy1234567890',
   })
+  @IsOptional()
+  @IsString()
   conversationId!: string;
 }
 

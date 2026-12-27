@@ -1,34 +1,26 @@
 import {
   BadRequestException,
-  Inject,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { MeetingStatus } from '../generated/prisma/client.js';
+import { AssistantsService } from '../assistants/assistants.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import type { Assistant } from '../generated/prisma/client.js';
+import { MeetingStatus } from '../generated/prisma/enums.js';
+import { EmailDeliveryService } from '../mail/email-delivery.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import {
-  MEETING_LINK_PROVIDER,
-  type AvailableSlot,
-  type MeetingLinkProvider,
-} from './providers/meeting-link-provider.interface.js';
+import type { CreateMeetingDto, UpdateMeetingDto } from './dto/meeting.dto.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_INDEX_TO_CODE = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
-export interface CreateMeetingInput {
-  conversationId?: string;
-  clientName: string;
-  clientEmail: string;
-  clientPhone?: string;
-  preferredDate: string;
-  preferredTime: string;
-  startIso?: string;
-  timezone?: string;
-  topic: string;
-  notes?: string;
+export interface AvailableSlot {
+  startIso: string;
+  label: string;
 }
 
 export interface ClientMeetingPayload {
@@ -42,6 +34,22 @@ export interface ClientMeetingPayload {
   status: 'Confirmed' | 'Pending Link';
 }
 
+function parseMinutes(hhmm: string, fallback: number): number {
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return fallback;
+  return h * 60 + m;
+}
+
+function format12Hour(totalMinutes: number): string {
+  const hours24 = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+  return `${hours12}:${String(mins).padStart(2, '0')} ${period}`;
+}
+
 @Injectable()
 export class MeetingsService {
   private readonly logger = new Logger(MeetingsService.name);
@@ -50,8 +58,8 @@ export class MeetingsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly conversationsService: ConversationsService,
-    @Inject(MEETING_LINK_PROVIDER)
-    private readonly linkProvider: MeetingLinkProvider,
+    private readonly assistantsService: AssistantsService,
+    private readonly emailDelivery: EmailDeliveryService,
     configService: ConfigService,
   ) {
     this.defaultTimezone =
@@ -61,26 +69,84 @@ export class MeetingsService {
   async getAvailableSlots(
     date: string,
     timeZone?: string,
-  ): Promise<{ slots: AvailableSlot[]; source: 'calcom' | 'fallback'; timeZone: string }> {
+    assistantOverride?: Assistant,
+  ): Promise<{
+    slots: AvailableSlot[];
+    source: 'builtin' | 'paused';
+    timeZone: string;
+  }> {
     const cleanDate = date?.trim();
     if (!cleanDate || !ISO_DATE_REGEX.test(cleanDate)) {
       throw new BadRequestException('Invalid date format. Expected YYYY-MM-DD.');
     }
 
-    const tz = timeZone?.trim() || this.defaultTimezone;
-    if (this.linkProvider.getAvailableSlots) {
-      return this.linkProvider.getAvailableSlots(cleanDate, tz);
+    const assistant =
+      assistantOverride ?? (await this.assistantsService.resolveDefaultAssistant());
+    const tz = timeZone?.trim() || assistant?.timezone || this.defaultTimezone;
+
+    if (assistant && !assistant.bookingEnabled) {
+      return { slots: [], source: 'paused', timeZone: tz };
     }
-    return { slots: [], source: 'fallback', timeZone: tz };
+
+    const parsedDate = new Date(`${cleanDate}T00:00:00Z`);
+    const dayCode = DAY_INDEX_TO_CODE[parsedDate.getUTCDay()];
+    const allowedDays = assistant?.bookingDays ?? [
+      'Sun',
+      'Mon',
+      'Tue',
+      'Wed',
+      'Thu',
+    ];
+    if (!allowedDays.includes(dayCode)) {
+      return { slots: [], source: 'builtin', timeZone: tz };
+    }
+
+    const startMins = parseMinutes(assistant?.bookingStartTime ?? '10:00', 600);
+    const endMins = parseMinutes(assistant?.bookingEndTime ?? '18:00', 1080);
+    const duration = assistant?.bookingDurationMinutes ?? 30;
+
+    // Fetch already-booked active slots for this tenant on this date
+    const booked = await this.prisma.meeting.findMany({
+      where: {
+        assistantId: assistant?.id ?? undefined,
+        preferredDate: cleanDate,
+        status: { not: MeetingStatus.CANCELLED },
+      },
+      select: { preferredTime: true },
+    });
+    const bookedSet = new Set(
+      booked.map((b) => b.preferredTime.trim().toLowerCase()),
+    );
+
+    const slots: AvailableSlot[] = [];
+    for (let cursor = startMins; cursor + duration <= endMins; cursor += duration) {
+      const label = format12Hour(cursor);
+      const hh = String(Math.floor(cursor / 60)).padStart(2, '0');
+      const mm = String(cursor % 60).padStart(2, '0');
+      const hhmm = `${hh}:${mm}`;
+
+      if (
+        bookedSet.has(label.toLowerCase()) ||
+        bookedSet.has(hhmm.toLowerCase())
+      ) {
+        continue;
+      }
+
+      slots.push({
+        startIso: `${cleanDate}T${hhmm}:00.000Z`,
+        label,
+      });
+    }
+
+    return { slots, source: 'builtin', timeZone: tz };
   }
 
-  async create(input: CreateMeetingInput) {
+  async create(input: CreateMeetingDto, assistantOverride?: Assistant) {
     const clientName = input.clientName?.trim();
     const clientEmail = input.clientEmail?.trim().toLowerCase();
     const clientPhone = input.clientPhone?.trim() || null;
     const preferredDate = input.preferredDate?.trim();
     const preferredTime = input.preferredTime?.trim();
-    const timezone = input.timezone?.trim() || this.defaultTimezone;
     const topic = input.topic?.trim() || 'Discovery Call';
     const notes = input.notes?.trim() || null;
 
@@ -94,57 +160,71 @@ export class MeetingsService {
       throw new BadRequestException('Preferred date and time are required.');
     }
 
-    let meetingLink: string | null = null;
-    let status: MeetingStatus = 'PENDING_LINK';
+    const assistant =
+      assistantOverride ??
+      (await this.assistantsService.resolveByIdentifier(input.assistantKey));
 
-    if (this.linkProvider.isConfigured()) {
-      try {
-        const result = await this.linkProvider.createMeetingLink({
-          clientName,
-          clientEmail,
+    if (assistant && !assistant.bookingEnabled) {
+      throw new BadRequestException(
+        'Online meeting booking is currently paused for this company.',
+      );
+    }
+
+    const timezone =
+      input.timezone?.trim() || assistant?.timezone || this.defaultTimezone;
+    const meetingLink = assistant?.staticMeetingUrl?.trim() || null;
+    const status: MeetingStatus = meetingLink
+      ? MeetingStatus.LINK_SENT
+      : MeetingStatus.PENDING_LINK;
+
+    // Atomic transaction prevents race-condition double-booking of the exact same slot
+    const meeting = await this.prisma.$transaction(async (tx) => {
+      const conflict = await tx.meeting.findFirst({
+        where: {
+          assistantId: assistant?.id ?? undefined,
           preferredDate,
           preferredTime,
-          startIso: input.startIso?.trim() || undefined,
-          timezone,
-          topic,
-          notes: notes ?? undefined,
-        });
-        meetingLink = result.meetingLink;
-        status = result.status;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        throw new BadRequestException(msg);
-      }
-    }
-
-    let validConversationId: string | null = null;
-    const rawConvId = input.conversationId?.trim();
-    if (rawConvId && this.prisma.isConfigured()) {
-      const existing = await this.prisma.conversation.findUnique({
-        where: { id: rawConvId },
+          status: { not: MeetingStatus.CANCELLED },
+        },
         select: { id: true },
       });
-      validConversationId = existing?.id ?? null;
-    }
 
-    const meeting = await this.prisma.meeting.create({
-      data: {
-        conversationId: validConversationId,
-        clientName,
-        clientEmail,
-        clientPhone,
-        preferredDate,
-        preferredTime,
-        topic,
-        notes,
-        status,
-        meetingLink,
-      },
+      if (conflict) {
+        throw new ConflictException(
+          'That time slot was just booked. Please select another available time.',
+        );
+      }
+
+      let validConversationId: string | null = null;
+      const rawConvId = input.conversationId?.trim();
+      if (rawConvId) {
+        const existing = await tx.conversation.findUnique({
+          where: { id: rawConvId },
+          select: { id: true },
+        });
+        validConversationId = existing?.id ?? null;
+      }
+
+      return tx.meeting.create({
+        data: {
+          assistantId: assistant?.id ?? null,
+          conversationId: validConversationId,
+          clientName,
+          clientEmail,
+          clientPhone,
+          preferredDate,
+          preferredTime,
+          topic,
+          notes,
+          status,
+          meetingLink,
+        },
+      });
     });
 
-    if (validConversationId) {
+    if (meeting.conversationId) {
       void this.conversationsService
-        .saveInsights(validConversationId, {
+        .saveInsights(meeting.conversationId, {
           visitorName: clientName,
           visitorEmail: clientEmail,
           visitorPhone: clientPhone,
@@ -153,19 +233,33 @@ export class MeetingsService {
         .catch(() => {});
     }
 
-    this.logger.log(
-      `Meeting saved (id=${meeting.id}, email=${clientEmail}, status=${meeting.status})`,
-    );
+    // Dispatch white-label company-branded confirmation email + invite.ics (non-blocking on SMTP failure)
+    if (assistant) {
+      const emailResult = await this.emailDelivery.sendBookingConfirmation({
+        assistant,
+        recipientName: clientName,
+        recipientEmail: clientEmail,
+        topic,
+        preferredDate,
+        preferredTime,
+        meetingLink,
+        meetingUid: meeting.id,
+      });
+      this.logger.log(
+        `Meeting ${meeting.id} saved & email dispatched (mode=${emailResult.modeUsed}, sent=${emailResult.sent})`,
+      );
+    }
 
     const clientPayload = this.toClientPayload(meeting, timezone);
     return { meeting, clientPayload };
   }
 
-  async listRecent(limit = 50): Promise<ClientMeetingPayload[]> {
+  async listRecent(limit = 50, assistantId?: string): Promise<ClientMeetingPayload[]> {
     if (!this.prisma.isConfigured()) return [];
 
     const safeLimit = Math.min(Math.max(limit, 1), 100);
     const rows = await this.prisma.meeting.findMany({
+      where: assistantId ? { assistantId } : undefined,
       orderBy: { createdAt: 'desc' },
       take: safeLimit,
     });
@@ -175,7 +269,7 @@ export class MeetingsService {
 
   async update(
     id: string,
-    body: { status?: MeetingStatus; meetingLink?: string },
+    body: UpdateMeetingDto,
   ): Promise<ClientMeetingPayload> {
     const existing = await this.prisma.meeting.findUnique({ where: { id } });
     if (!existing) {
@@ -214,7 +308,8 @@ export class MeetingsService {
       attendeeEmail: row.clientEmail,
       meetingLink: row.meetingLink ?? undefined,
       status:
-        row.status === 'LINK_SENT' || row.status === 'COMPLETED'
+        row.status === MeetingStatus.LINK_SENT ||
+        row.status === MeetingStatus.COMPLETED
           ? 'Confirmed'
           : 'Pending Link',
     };
