@@ -1,4 +1,4 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
 import {
   ApiBadGatewayResponse,
   ApiBadRequestResponse,
@@ -8,6 +8,10 @@ import {
   ApiServiceUnavailableResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import {
+  TenantOriginGuard,
+  type TenantRequest,
+} from '../assistants/guards/tenant-origin.guard.js';
 import { ChatService } from './chat.service.js';
 import {
   ChatResponseDto,
@@ -26,6 +30,7 @@ export class ChatController {
   constructor(private readonly chatService: ChatService) {}
 
   @Post()
+  @UseGuards(TenantOriginGuard)
   @ApiOperation({
     summary: 'Send a text chat message',
     description:
@@ -67,8 +72,8 @@ export class ChatController {
       },
     },
   })
-  sendMessage(@Body() body: SendChatMessageDto) {
-    return this.chatService.sendMessage(body);
+  sendMessage(@Body() body: SendChatMessageDto, @Req() req: TenantRequest) {
+    return this.chatService.sendMessage(body, req.assistant);
   }
 
   @Post('end')

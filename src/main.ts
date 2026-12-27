@@ -1,14 +1,27 @@
-import { Logger } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { WsAdapter } from '@nestjs/platform-ws';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
+import { GlobalExceptionFilter } from './common/filters/http-exception.filter.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
   // Enable clean SIGTERM/SIGINT shutdown hooks (closes active Gemini Live sessions in Docker)
   app.enableShutdownHooks();
+
+  // Strict DTO validation & anti mass-assignment whitelisting
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  );
+
+  // Clean, consistent error responses (maps Prisma P2002/P2025, never leaks stack traces)
+  app.useGlobalFilters(new GlobalExceptionFilter());
 
   const allowedOrigins = (
     process.env.CLIENT_ORIGIN ??
@@ -37,10 +50,13 @@ async function bootstrap() {
       ].join('\n'),
     )
     .setVersion('1.0.0')
+    .addBearerAuth()
     .addTag('Health', 'Server liveness and uptime checks')
+    .addTag('Auth', 'Customer and Admin registration, login, and session profile')
+    .addTag('Assistants', 'Multi-tenant Assistant Setup, prompt compilation, and public metadata')
     .addTag('Chat', 'Hybrid text chatbot endpoints sharing company knowledge and DB history')
     .addTag('Conversations', 'Saved VOICE, CHAT, and HYBRID transcripts with AI-extracted visitor insights')
-    .addTag('Meetings', 'Live Cal.com v2 availability slots and PostgreSQL meeting bookings')
+    .addTag('Meetings', 'White-label availability slots, PostgreSQL bookings, and .ics confirmations')
     .build();
 
   const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);

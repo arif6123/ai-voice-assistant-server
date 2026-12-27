@@ -6,9 +6,12 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiBody,
   ApiCreatedResponse,
   ApiNotFoundResponse,
@@ -18,6 +21,16 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
+import { AssistantsService } from '../assistants/assistants.service.js';
+import {
+  TenantOriginGuard,
+  type TenantRequest,
+} from '../assistants/guards/tenant-origin.guard.js';
+import {
+  CurrentUser,
+  type AuthenticatedUser,
+} from '../auth/decorators/current-user.decorator.js';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import {
   AvailableSlotsResponseDto,
   CreateMeetingDto,
@@ -27,133 +40,76 @@ import {
 } from './dto/meeting.dto.js';
 import { MeetingsService } from './meetings.service.js';
 
-/**
- * REST endpoints for checking Cal.com availability and booking/listing meetings.
- * Routes:
- * - GET   /api/meetings/slots?date=YYYY-MM-DD&timeZone=...
- * - GET   /api/meetings
- * - POST  /api/meetings
- * - PATCH /api/meetings/:id
- */
 @ApiTags('Meetings')
 @Controller('api/meetings')
 export class MeetingsController {
-  constructor(private readonly meetingsService: MeetingsService) {}
+  constructor(
+    private readonly meetingsService: MeetingsService,
+    private readonly assistantsService: AssistantsService,
+  ) {}
 
   @Get('slots')
+  @UseGuards(TenantOriginGuard)
   @ApiOperation({
-    summary: 'Get available booking time slots',
-    description:
-      'Queries live available time slots for a specific date from Cal.com API v2 (or returns default fallback slots if Cal.com is not configured).',
+    summary: 'Get white-label available booking slots for a date',
   })
-  @ApiQuery({
-    name: 'date',
-    required: true,
-    description: 'Target date in strict YYYY-MM-DD format.',
-    example: '2026-12-22',
-  })
-  @ApiQuery({
-    name: 'timeZone',
-    required: false,
-    description: 'IANA timezone for slot formatting (defaults to COMPANY_TIMEZONE).',
-    example: 'Asia/Dhaka',
-  })
-  @ApiOkResponse({
-    description: 'Available slots for the requested date.',
-    type: AvailableSlotsResponseDto,
-  })
-  @ApiBadRequestResponse({
-    description: 'Invalid or missing date query parameter.',
-    schema: {
-      example: {
-        statusCode: 400,
-        message: 'Invalid date format. Expected YYYY-MM-DD.',
-        error: 'Bad Request',
-      },
-    },
-  })
+  @ApiQuery({ name: 'date', required: true, example: '2026-12-28' })
+  @ApiQuery({ name: 'timeZone', required: false, example: 'Asia/Dhaka' })
+  @ApiQuery({ name: 'assistantKey', required: false, example: 'velotexa' })
+  @ApiOkResponse({ type: AvailableSlotsResponseDto })
+  @ApiBadRequestResponse({ description: 'Invalid or missing date parameter.' })
   getSlots(
     @Query('date') date: string,
-    @Query('timeZone') timeZone?: string,
+    @Query('timeZone') timeZone: string | undefined,
+    @Req() req: TenantRequest,
   ) {
-    return this.meetingsService.getAvailableSlots(date, timeZone);
+    return this.meetingsService.getAvailableSlots(date, timeZone, req.assistant);
   }
 
   @Get()
-  @ApiOperation({
-    summary: 'List booked meetings',
-    description: 'Returns the most recent scheduled meetings stored in PostgreSQL.',
-  })
-  @ApiQuery({
-    name: 'limit',
-    required: false,
-    description: 'Maximum number of meetings to return (1–100, default 50).',
-    example: 20,
-  })
-  @ApiOkResponse({
-    description: 'List of booked meetings.',
-    type: MeetingsListResponseDto,
-  })
-  async list(@Query('limit') limit?: string) {
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List recent booked meetings for the logged-in company' })
+  @ApiQuery({ name: 'limit', required: false, example: 20 })
+  @ApiOkResponse({ type: MeetingsListResponseDto })
+  async list(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('limit') limit?: string,
+  ) {
+    const assistantId = await this.assistantsService.getAssistantIdForUser(
+      user.userId,
+    );
     const parsed = limit ? Number(limit) : 50;
     const meetings = await this.meetingsService.listRecent(
       Number.isFinite(parsed) ? parsed : 50,
+      assistantId,
     );
     return { meetings };
   }
 
   @Post()
+  @UseGuards(TenantOriginGuard)
   @ApiOperation({
-    summary: 'Book a discovery call / meeting',
-    description:
-      'Creates a real booking on Cal.com API v2 (generating a Google Meet link and emailing the invite) when configured, persists the record in PostgreSQL `meetings`, and links visitor details to the parent `Conversation`.',
+    summary: 'Book a white-label meeting slot and send company-branded .ics email',
   })
   @ApiBody({ type: CreateMeetingDto })
-  @ApiCreatedResponse({
-    description: 'Meeting successfully booked and saved.',
-    type: MeetingResponseDto,
-  })
-  @ApiBadRequestResponse({
-    description: 'Validation failed (missing name, invalid email, invalid slot, or Cal.com slot unavailable).',
-    schema: {
-      example: {
-        statusCode: 400,
-        message: 'A valid client email is required.',
-        error: 'Bad Request',
-      },
-    },
-  })
-  async create(@Body() body: CreateMeetingDto) {
-    const { clientPayload } = await this.meetingsService.create(body);
+  @ApiCreatedResponse({ type: MeetingResponseDto })
+  async create(@Body() body: CreateMeetingDto, @Req() req: TenantRequest) {
+    const { clientPayload } = await this.meetingsService.create(
+      body,
+      req.assistant,
+    );
     return { meeting: clientPayload };
   }
 
   @Patch(':id')
-  @ApiOperation({
-    summary: 'Update meeting status or link',
-    description:
-      'Updates the database status (`PENDING_LINK`, `LINK_SENT`, `COMPLETED`, `CANCELLED`) or attaches a manual video meeting link.',
-  })
-  @ApiParam({
-    name: 'id',
-    description: 'PostgreSQL Meeting CUID.',
-    example: 'cm9a1meet0001xy1234567890',
-  })
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Update meeting status or link' })
+  @ApiParam({ name: 'id', description: 'PostgreSQL Meeting CUID.' })
   @ApiBody({ type: UpdateMeetingDto })
-  @ApiOkResponse({
-    description: 'Meeting updated successfully.',
-    type: MeetingResponseDto,
-  })
-  @ApiNotFoundResponse({
-    description: 'Meeting ID was not found.',
-    schema: {
-      example: {
-        statusCode: 404,
-        message: 'Meeting "cm9a1meet0001xy1234567890" not found.',
-        error: 'Not Found',
-      },
-    },
-  })
+  @ApiOkResponse({ type: MeetingResponseDto })
+  @ApiNotFoundResponse({ description: 'Meeting ID was not found.' })
   async update(@Param('id') id: string, @Body() body: UpdateMeetingDto) {
     const meeting = await this.meetingsService.update(id, body);
     return { meeting };

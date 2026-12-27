@@ -7,12 +7,11 @@ import {
   WebSocketGateway,
 } from '@nestjs/websockets';
 import WebSocket, { type RawData } from 'ws';
+import { AssistantsService } from '../assistants/assistants.service.js';
 import { ConversationInsightsService } from '../conversations/conversation-insights.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
-import {
-  MeetingsService,
-  type CreateMeetingInput,
-} from '../meetings/meetings.service.js';
+import type { CreateMeetingDto } from '../meetings/dto/meeting.dto.js';
+import { MeetingsService } from '../meetings/meetings.service.js';
 import {
   VOICE_PROVIDER,
   type VoiceProvider,
@@ -74,6 +73,7 @@ export class VoiceGateway
   // Step 2: Initialize VoiceGateway with the active VoiceProvider and shared Conversations services
   constructor(
     @Inject(VOICE_PROVIDER) private readonly voiceProvider: VoiceProvider,
+    private readonly assistantsService: AssistantsService,
     private readonly conversationsService: ConversationsService,
     private readonly insightsService: ConversationInsightsService,
     private readonly meetingsService: MeetingsService,
@@ -119,6 +119,39 @@ export class VoiceGateway
       return;
     }
 
+    // Step 3.3.0: Resolve multi-tenant Assistant and enforce active + origin security lock
+    const requestedAssistantKey = this.extractAssistantKey(req?.url);
+    const assistant = await this.assistantsService.resolveByIdentifier(
+      requestedAssistantKey,
+    );
+    if (requestedAssistantKey && !assistant) {
+      this.sendErrorAndClose(
+        client,
+        'AI_CONNECTION_FAILED',
+        'Assistant not found.',
+      );
+      return;
+    }
+    if (assistant && !assistant.isActive) {
+      this.sendErrorAndClose(
+        client,
+        'AI_CONNECTION_FAILED',
+        'This AI receptionist is currently paused.',
+      );
+      return;
+    }
+    if (
+      assistant &&
+      !this.assistantsService.isOriginAllowed(assistant, req?.headers.origin)
+    ) {
+      this.sendErrorAndClose(
+        client,
+        'AI_CONNECTION_FAILED',
+        'This domain is not authorized to use this assistant.',
+      );
+      return;
+    }
+
     // Step 3.3.1: Resume existing conversation (upgrading CHAT -> HYBRID) or create a new VOICE row
     const requestedConversationId = this.extractConversationId(req?.url);
     let priorContext: string | undefined;
@@ -126,6 +159,7 @@ export class VoiceGateway
       const conversation = await this.conversationsService.findOrCreate(
         requestedConversationId,
         'VOICE',
+        assistant?.id,
       );
       if (conversation) {
         this.conversationIds.set(client, conversation.id);
@@ -226,20 +260,23 @@ export class VoiceGateway
         // Step 3.4.6b: Execute schedule_meeting tool, notify browser UI, and return result to AI
         onScheduleMeeting: async (args: Record<string, unknown>) => {
           try {
-            const input = args as Partial<CreateMeetingInput>;
-            const { clientPayload } = await this.meetingsService.create({
-              conversationId: this.conversationIds.get(client),
-              clientName: String(input.clientName ?? ''),
-              clientEmail: String(input.clientEmail ?? ''),
-              clientPhone: input.clientPhone
-                ? String(input.clientPhone)
-                : undefined,
-              preferredDate: String(input.preferredDate ?? ''),
-              preferredTime: String(input.preferredTime ?? ''),
-              timezone: input.timezone ? String(input.timezone) : undefined,
-              topic: String(input.topic ?? ''),
-              notes: input.notes ? String(input.notes) : undefined,
-            });
+            const input = args as Partial<CreateMeetingDto>;
+            const { clientPayload } = await this.meetingsService.create(
+              {
+                conversationId: this.conversationIds.get(client),
+                clientName: String(input.clientName ?? ''),
+                clientEmail: String(input.clientEmail ?? ''),
+                clientPhone: input.clientPhone
+                  ? String(input.clientPhone)
+                  : undefined,
+                preferredDate: String(input.preferredDate ?? ''),
+                preferredTime: String(input.preferredTime ?? ''),
+                timezone: input.timezone ? String(input.timezone) : undefined,
+                topic: String(input.topic ?? ''),
+                notes: input.notes ? String(input.notes) : undefined,
+              },
+              assistant ?? undefined,
+            );
             this.sendJson(client, {
               type: 'meeting_booked',
               meeting: clientPayload,
@@ -292,7 +329,11 @@ export class VoiceGateway
           }
         },
       },
-      { priorContext },
+      {
+        voice: assistant?.voiceName,
+        systemInstruction: assistant?.compiledPrompt || undefined,
+        priorContext,
+      },
       );
 
       // Step 3.5: Save the active session and start idle & max-duration timers
@@ -499,6 +540,21 @@ export class VoiceGateway
     try {
       const parsed = new URL(url, 'http://localhost');
       return parsed.searchParams.get('conversationId')?.trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private extractAssistantKey(url?: string): string | undefined {
+    if (!url) return undefined;
+    try {
+      const parsed = new URL(url, 'http://localhost');
+      return (
+        parsed.searchParams.get('assistantKey')?.trim() ||
+        parsed.searchParams.get('key')?.trim() ||
+        parsed.searchParams.get('slug')?.trim() ||
+        undefined
+      );
     } catch {
       return undefined;
     }

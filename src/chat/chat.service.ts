@@ -9,12 +9,13 @@ import { ConfigService } from '@nestjs/config';
 import { GoogleGenAI } from '@google/genai';
 import { ConversationInsightsService } from '../conversations/conversation-insights.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import type { Assistant } from '../generated/prisma/client.js';
 import { buildTextChatSystemInstruction } from '../knowledge/company-knowledge.js';
 import { SCHEDULE_MEETING_TOOL } from '../meetings/meeting-tool.js';
+import type { CreateMeetingDto } from '../meetings/dto/meeting.dto.js';
 import {
   MeetingsService,
   type ClientMeetingPayload,
-  type CreateMeetingInput,
 } from '../meetings/meetings.service.js';
 import { mapVoiceProviderError } from '../voice/voice-error.mapper.js';
 
@@ -69,7 +70,10 @@ export class ChatService {
     }
   }
 
-  async sendMessage(input: ChatRequestInput): Promise<ChatResponsePayload> {
+  async sendMessage(
+    input: ChatRequestInput,
+    assistant?: Assistant,
+  ): Promise<ChatResponsePayload> {
     if (!this.ai) {
       throw new ServiceUnavailableException(
         'Chat service is not configured: GEMINI_API_KEY is missing on the server.',
@@ -84,6 +88,7 @@ export class ChatService {
     const conversation = await this.conversationsService.findOrCreate(
       input.conversationId,
       'CHAT',
+      assistant?.id,
     );
     const conversationId = conversation?.id ?? null;
 
@@ -103,7 +108,9 @@ export class ChatService {
           }))
         : [{ role: 'user', parts: [{ text }] }];
 
-    const systemInstruction = buildTextChatSystemInstruction();
+    const systemInstruction = assistant?.compiledPrompt?.trim()
+      ? assistant.compiledPrompt.trim()
+      : buildTextChatSystemInstruction();
     let reply = '';
     let bookedMeeting: ClientMeetingPayload | undefined;
 
@@ -124,20 +131,23 @@ export class ChatService {
 
         if (call.name === 'schedule_meeting') {
           try {
-            const args = (call.args ?? {}) as Partial<CreateMeetingInput>;
-            const { clientPayload } = await this.meetingsService.create({
-              conversationId: conversationId ?? undefined,
-              clientName: String(args.clientName ?? ''),
-              clientEmail: String(args.clientEmail ?? ''),
-              clientPhone: args.clientPhone
-                ? String(args.clientPhone)
-                : undefined,
-              preferredDate: String(args.preferredDate ?? ''),
-              preferredTime: String(args.preferredTime ?? ''),
-              timezone: args.timezone ? String(args.timezone) : undefined,
-              topic: String(args.topic ?? ''),
-              notes: args.notes ? String(args.notes) : undefined,
-            });
+            const args = (call.args ?? {}) as Partial<CreateMeetingDto>;
+            const { clientPayload } = await this.meetingsService.create(
+              {
+                conversationId: conversationId ?? undefined,
+                clientName: String(args.clientName ?? ''),
+                clientEmail: String(args.clientEmail ?? ''),
+                clientPhone: args.clientPhone
+                  ? String(args.clientPhone)
+                  : undefined,
+                preferredDate: String(args.preferredDate ?? ''),
+                preferredTime: String(args.preferredTime ?? ''),
+                timezone: args.timezone ? String(args.timezone) : undefined,
+                topic: String(args.topic ?? ''),
+                notes: args.notes ? String(args.notes) : undefined,
+              },
+              assistant,
+            );
             bookedMeeting = clientPayload;
             toolResult = {
               ok: true,
