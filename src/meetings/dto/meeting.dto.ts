@@ -1,36 +1,44 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import type { MeetingStatus } from '../../generated/prisma/client.js';
+import {
+  IsEmail,
+  IsEnum,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
+import { MeetingStatus } from '../../generated/prisma/enums.js';
 
 export class AvailableSlotDto {
   @ApiProperty({
-    description: 'Exact ISO-8601 slot start timestamp returned by Cal.com (pass this as startIso when booking).',
-    example: '2026-12-22T09:00:00.000+06:00',
+    description: 'ISO-8601 slot start timestamp.',
+    example: '2026-12-28T10:00:00.000Z',
   })
   startIso!: string;
 
   @ApiProperty({
-    description: 'Human-readable local time label formatted in the requested timezone.',
-    example: '9:00 AM',
+    description: 'Human-readable local time label.',
+    example: '10:00 AM',
   })
   label!: string;
 }
 
 export class AvailableSlotsResponseDto {
   @ApiProperty({
-    description: 'List of available booking slots for the requested date.',
+    description: 'Available booking slots for the requested date.',
     type: [AvailableSlotDto],
   })
   slots!: AvailableSlotDto[];
 
   @ApiProperty({
-    description: 'Whether slots were fetched live from Cal.com API v2 or generated as local fallback slots.',
-    enum: ['calcom', 'fallback'],
-    example: 'calcom',
+    description: 'Slot engine source.',
+    enum: ['builtin', 'paused'],
+    example: 'builtin',
   })
-  source!: 'calcom' | 'fallback';
+  source!: 'builtin' | 'paused';
 
   @ApiProperty({
-    description: 'IANA timezone used to format slot labels.',
+    description: 'IANA timezone used for the schedule.',
     example: 'Asia/Dhaka',
   })
   timeZone!: string;
@@ -38,144 +46,114 @@ export class AvailableSlotsResponseDto {
 
 export class CreateMeetingDto {
   @ApiPropertyOptional({
-    description: 'Optional Conversation ID to link this meeting to the visitor chat/voice history.',
-    example: 'cm9a1b2c30001xy1234567890',
+    description: 'Optional tenant slug or publicKey.',
+    example: 'velotexa',
   })
+  @IsOptional()
+  @IsString()
+  assistantKey?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional Conversation ID to link this meeting to visitor history.',
+  })
+  @IsOptional()
+  @IsString()
   conversationId?: string;
 
-  @ApiProperty({
-    description: 'Full name of the visitor booking the discovery call.',
-    example: 'Arifur Rahman',
-  })
+  @ApiProperty({ example: 'Arifur Rahman' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
   clientName!: string;
 
-  @ApiProperty({
-    description: 'Valid email address where Cal.com sends the calendar invite and Google Meet link.',
-    example: 'arif@example.com',
-  })
+  @ApiProperty({ example: 'arif@example.com' })
+  @IsEmail()
   clientEmail!: string;
 
-  @ApiPropertyOptional({
-    description: 'Optional phone or WhatsApp number.',
-    example: '+8801700000000',
-  })
+  @ApiPropertyOptional({ example: '+8801700000000' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
   clientPhone?: string;
 
-  @ApiProperty({
-    description: 'Selected date in YYYY-MM-DD format.',
-    example: '2026-12-22',
-  })
+  @ApiProperty({ example: '2026-12-28' })
+  @IsString()
+  @IsNotEmpty()
   preferredDate!: string;
 
-  @ApiProperty({
-    description: 'Selected time label (e.g. "9:00 AM" or "15:00").',
-    example: '9:00 AM',
-  })
+  @ApiProperty({ example: '10:00 AM' })
+  @IsString()
+  @IsNotEmpty()
   preferredTime!: string;
 
-  @ApiPropertyOptional({
-    description: 'Exact ISO-8601 slot timestamp from GET /api/meetings/slots for precise Cal.com booking.',
-    example: '2026-12-22T09:00:00.000+06:00',
-  })
+  @ApiPropertyOptional({ example: '2026-12-28T10:00:00.000Z' })
+  @IsOptional()
+  @IsString()
   startIso?: string;
 
-  @ApiPropertyOptional({
-    description: 'Attendee IANA timezone (defaults to COMPANY_TIMEZONE, e.g. Asia/Dhaka).',
-    example: 'Asia/Dhaka',
-  })
+  @ApiPropertyOptional({ example: 'Asia/Dhaka' })
+  @IsOptional()
+  @IsString()
   timezone?: string;
 
-  @ApiProperty({
-    description: 'Short project topic or purpose of the call.',
-    example: 'Shopify E-commerce Website',
-  })
+  @ApiProperty({ example: 'Shopify E-commerce Website' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
   topic!: string;
 
-  @ApiPropertyOptional({
-    description: 'Optional additional project notes.',
-    example: 'Need multi-vendor checkout and Stripe integration.',
-  })
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
   notes?: string;
 }
 
 export class UpdateMeetingDto {
-  @ApiPropertyOptional({
-    description: 'Updated database status of the meeting.',
-    enum: ['PENDING_LINK', 'LINK_SENT', 'COMPLETED', 'CANCELLED'],
-    example: 'LINK_SENT',
-  })
+  @ApiPropertyOptional({ enum: MeetingStatus })
+  @IsOptional()
+  @IsEnum(MeetingStatus)
   status?: MeetingStatus;
 
-  @ApiPropertyOptional({
-    description: 'Manual Google Meet / Zoom link to attach to the meeting.',
-    example: 'https://meet.google.com/abc-defg-hij',
-  })
+  @ApiPropertyOptional({ example: 'https://meet.google.com/abc-defg-hij' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
   meetingLink?: string;
 }
 
 export class MeetingItemDto {
-  @ApiProperty({
-    description: 'Unique PostgreSQL meeting ID.',
-    example: 'cm9a1meet0001xy1234567890',
-  })
+  @ApiProperty()
   id!: string;
 
-  @ApiProperty({
-    description: 'Meeting topic / title.',
-    example: 'Shopify E-commerce Website',
-  })
+  @ApiProperty()
   title!: string;
 
-  @ApiProperty({
-    description: 'Scheduled date (YYYY-MM-DD).',
-    example: '2026-12-22',
-  })
+  @ApiProperty()
   date!: string;
 
-  @ApiProperty({
-    description: 'Scheduled local time label.',
-    example: '9:00 AM',
-  })
+  @ApiProperty()
   time!: string;
 
-  @ApiPropertyOptional({
-    description: 'IANA timezone of the meeting.',
-    example: 'Asia/Dhaka',
-  })
+  @ApiPropertyOptional()
   timezone?: string;
 
-  @ApiPropertyOptional({
-    description: 'Attendee email address.',
-    example: 'arif@example.com',
-  })
+  @ApiPropertyOptional()
   attendeeEmail?: string;
 
-  @ApiPropertyOptional({
-    description: 'Auto-generated Google Meet / video link from Cal.com (if configured).',
-    example: 'https://meet.google.com/abc-defg-hij',
-  })
+  @ApiPropertyOptional()
   meetingLink?: string;
 
-  @ApiProperty({
-    description: 'Frontend display status of the booking.',
-    enum: ['Confirmed', 'Pending Link'],
-    example: 'Confirmed',
-  })
+  @ApiProperty({ enum: ['Confirmed', 'Pending Link'] })
   status!: 'Confirmed' | 'Pending Link';
 }
 
 export class MeetingResponseDto {
-  @ApiProperty({
-    description: 'Booked or updated meeting record.',
-    type: MeetingItemDto,
-  })
+  @ApiProperty({ type: MeetingItemDto })
   meeting!: MeetingItemDto;
 }
 
 export class MeetingsListResponseDto {
-  @ApiProperty({
-    description: 'Most recent booked meetings ordered newest first.',
-    type: [MeetingItemDto],
-  })
+  @ApiProperty({ type: [MeetingItemDto] })
   meetings!: MeetingItemDto[];
 }

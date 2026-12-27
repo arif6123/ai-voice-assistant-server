@@ -40,6 +40,7 @@ export class ConversationsService {
   async findOrCreate(
     conversationId: string | undefined,
     activeMode: 'VOICE' | 'CHAT',
+    assistantId?: string,
   ) {
     // Step 2.1: Skip DB access if Postgres is not configured
     if (!this.prisma.isConfigured()) return null;
@@ -78,7 +79,10 @@ export class ConversationsService {
 
     // Step 2.5: No valid existing conversation found -> create a new one in the current mode
     return this.prisma.conversation.create({
-      data: { channel: activeMode },
+      data: {
+        channel: activeMode,
+        assistantId: assistantId ?? null,
+      },
     });
   }
 
@@ -170,12 +174,13 @@ export class ConversationsService {
   }
 
   // Step 7: List recent conversations (newest first) with message & meeting counts for admin review
-  async listRecent(limit = 50) {
+  async listRecent(limit = 50, assistantId?: string) {
     if (!this.prisma.isConfigured()) return [];
 
     // Step 7.1: Clamp limit between 1 and 100 to prevent heavy unbounded queries
     const safeLimit = Math.min(Math.max(limit, 1), 100);
     return this.prisma.conversation.findMany({
+      where: assistantId ? { assistantId } : undefined,
       orderBy: { createdAt: 'desc' },
       take: safeLimit,
       include: {

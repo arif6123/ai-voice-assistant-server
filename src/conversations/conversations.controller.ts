@@ -4,8 +4,10 @@ import {
   NotFoundException,
   Param,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import {
+  ApiBearerAuth,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -13,73 +15,65 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
+import { AssistantsService } from '../assistants/assistants.service.js';
+import {
+  CurrentUser,
+  type AuthenticatedUser,
+} from '../auth/decorators/current-user.decorator.js';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { ConversationsService } from './conversations.service.js';
 import {
   ConversationDetailResponseDto,
   ConversationsListResponseDto,
 } from './dto/conversation.dto.js';
 
-/**
- * Read-only REST endpoints to inspect saved conversations, transcripts, and visitor interests.
- * Routes: GET /api/conversations, GET /api/conversations/:id
- */
 @ApiTags('Conversations')
 @Controller('api/conversations')
 export class ConversationsController {
-  constructor(private readonly conversationsService: ConversationsService) {}
+  constructor(
+    private readonly conversationsService: ConversationsService,
+    private readonly assistantsService: AssistantsService,
+  ) {}
 
   @Get()
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @ApiOperation({
-    summary: 'List recent conversations',
-    description:
-      'Returns the most recent VOICE, CHAT, and HYBRID conversations stored in PostgreSQL, including AI-extracted interestedTopic, summary, visitor contact info, and message/meeting counts.',
+    summary: 'List recent conversations scoped to the logged-in company',
   })
-  @ApiQuery({
-    name: 'limit',
-    required: false,
-    description: 'Maximum number of conversations to return (clamped between 1 and 100, default 50).',
-    example: 20,
-  })
-  @ApiOkResponse({
-    description: 'List of recent conversations.',
-    type: ConversationsListResponseDto,
-  })
-  async list(@Query('limit') limit?: string) {
+  @ApiQuery({ name: 'limit', required: false, example: 20 })
+  @ApiOkResponse({ type: ConversationsListResponseDto })
+  async list(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('limit') limit?: string,
+  ) {
+    const assistantId = await this.assistantsService.getAssistantIdForUser(
+      user.userId,
+    );
     const parsed = limit ? Number(limit) : 50;
     const conversations = await this.conversationsService.listRecent(
       Number.isFinite(parsed) ? parsed : 50,
+      assistantId,
     );
     return { conversations };
   }
 
   @Get(':id')
-  @ApiOperation({
-    summary: 'Get full conversation detail',
-    description:
-      'Returns one conversation by ID including its full chronological message transcript and any linked booked meetings.',
-  })
-  @ApiParam({
-    name: 'id',
-    description: 'PostgreSQL Conversation CUID.',
-    example: 'cm9a1b2c30001xy1234567890',
-  })
-  @ApiOkResponse({
-    description: 'Full conversation with messages and meetings.',
-    type: ConversationDetailResponseDto,
-  })
-  @ApiNotFoundResponse({
-    description: 'Conversation ID was not found.',
-    schema: {
-      example: {
-        statusCode: 404,
-        message: 'Conversation "cm9a1b2c30001xy1234567890" not found.',
-        error: 'Not Found',
-      },
-    },
-  })
-  async getOne(@Param('id') id: string) {
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get full conversation detail for the logged-in company' })
+  @ApiParam({ name: 'id', description: 'PostgreSQL Conversation CUID.' })
+  @ApiOkResponse({ type: ConversationDetailResponseDto })
+  @ApiNotFoundResponse({ description: 'Conversation ID was not found.' })
+  async getOne(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    const assistantId = await this.assistantsService.getAssistantIdForUser(
+      user.userId,
+    );
     const conversation = await this.conversationsService.findById(id);
-    if (!conversation) {
+    if (!conversation || conversation.assistantId !== assistantId) {
       throw new NotFoundException(`Conversation "${id}" not found.`);
     }
     return { conversation };

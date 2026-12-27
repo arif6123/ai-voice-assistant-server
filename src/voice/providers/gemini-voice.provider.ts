@@ -127,6 +127,12 @@ export class GeminiVoiceProvider implements VoiceProvider {
       callbacks.onCallEnded(reason || pendingEndReason || 'caller_goodbye');
     };
 
+    const baseInstruction = options?.systemInstruction?.trim()
+      ? options.priorContext?.trim()
+        ? `${options.systemInstruction.trim()}\n\n## Recent Conversation Context\n${options.priorContext.trim()}`
+        : options.systemInstruction.trim()
+      : buildVoiceSystemInstruction(options?.priorContext);
+
     const rawSession = await this.ai.live.connect({
       model: this.model,
       config: {
@@ -136,7 +142,7 @@ export class GeminiVoiceProvider implements VoiceProvider {
             prebuiltVoiceConfig: { voiceName },
           },
         },
-        systemInstruction: buildVoiceSystemInstruction(options?.priorContext),
+        systemInstruction: baseInstruction,
         tools: [
           {
             functionDeclarations: [END_CALL_TOOL, OPEN_BOOKING_FORM_TOOL],
