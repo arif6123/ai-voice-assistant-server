@@ -79,6 +79,7 @@ export interface PublicAssistantInfo {
   bookingDurationMinutes: number;
   timezone: string;
   isActive: boolean;
+  allowedDomains: string[];
 }
 
 @Injectable()
@@ -446,24 +447,24 @@ export class AssistantsService {
       bookingDurationMinutes: assistant.bookingDurationMinutes,
       timezone: assistant.timezone,
       isActive: assistant.isActive,
+      allowedDomains: assistant.allowedDomains,
     };
   }
 
   isOriginAllowed(assistant: Assistant, originHeader?: string): boolean {
     if (!originHeader) return true; // Direct non-browser / server-to-server requests
     let hostname: string;
+    let host: string;
     try {
-      hostname = new URL(originHeader).hostname.toLowerCase();
+      const parsed = new URL(originHeader);
+      hostname = parsed.hostname.toLowerCase();
+      host = parsed.host.toLowerCase();
     } catch {
       return false;
     }
 
-    // Always allow platform host and local dev
-    if (
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1' ||
-      hostname === 'voice.velotexa.com'
-    ) {
+    // Always allow platform host
+    if (hostname === 'voice.velotexa.com') {
       return true;
     }
 
@@ -471,22 +472,48 @@ export class AssistantsService {
       return true;
     }
 
+    const isLocalHost = hostname === 'localhost' || hostname === '127.0.0.1';
     const stripped = hostname.replace(/^www\./, '');
+
     return assistant.allowedDomains.some((allowed) => {
-      const normalized = allowed.toLowerCase().replace(/^www\./, '');
-      return hostname === normalized || stripped === normalized;
+      const normalized = allowed.toLowerCase().trim();
+      if (!normalized) return false;
+
+      // Exact host+port match (e.g. localhost:5173 or 127.0.0.1:3000)
+      if (normalized.includes(':')) {
+        return host === normalized;
+      }
+
+      // Bare localhost / 127.0.0.1 matches any port on that local loopback host
+      if (isLocalHost && (normalized === 'localhost' || normalized === '127.0.0.1')) {
+        return hostname === normalized;
+      }
+
+      const normalizedBare = normalized.replace(/^www\./, '');
+      return hostname === normalizedBare || stripped === normalizedBare;
     });
   }
 
-  private normalizeDomains(domains: string[]): string[] {
+  normalizeDomains(domains: string[]): string[] {
     const set = new Set<string>();
     for (const raw of domains) {
-      const cleaned = raw
+      const withoutProto = raw
         .trim()
         .toLowerCase()
         .replace(/^https?:\/\//, '')
-        .replace(/\/.*$/, '')
-        .replace(/:\d+$/, '');
+        .replace(/\/.*$/, '');
+      if (!withoutProto) continue;
+
+      const isLocal =
+        withoutProto.startsWith('localhost') ||
+        withoutProto.startsWith('127.0.0.1');
+
+      // Preserve explicit port for localhost/127.0.0.1 (e.g. localhost:5173),
+      // strip port for standard public domains
+      const cleaned = isLocal
+        ? withoutProto
+        : withoutProto.replace(/:\d+$/, '');
+
       if (cleaned) set.add(cleaned);
     }
     return Array.from(set);
