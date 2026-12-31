@@ -103,7 +103,7 @@ jobs:
             docker compose up -d --wait postgres
 
             echo "Running Prisma migrations with new image before restarting live container..."
-            docker compose run --rm --no-deps ai-voice-assistant-server ./node_modules/.bin/prisma migrate deploy
+            docker compose run --rm -T --no-deps ai-voice-assistant-server ./node_modules/.bin/prisma migrate deploy < /dev/null
 
             echo "Recreating backend container..."
             docker compose up -d --no-deps --force-recreate ai-voice-assistant-server
@@ -111,7 +111,7 @@ jobs:
             echo "Waiting for /health check..."
             HEALTHY=0
             for i in $(seq 1 15); do
-              if docker exec ai-voice-assistant-server node -e "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+              if docker exec ai-voice-assistant-server node -e "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" < /dev/null; then
                 HEALTHY=1
                 echo "Backend is healthy (attempt $i)."
                 break
